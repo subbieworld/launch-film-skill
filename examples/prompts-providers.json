@@ -1,0 +1,12 @@
+{
+  "provider": "fal",
+  "duration": 5,
+  "aspect_ratio": "9:16",
+  "providers": {
+    "fal": {"model": "fal-ai/kling-video/v2.5-turbo/pro/image-to-video"},
+    "runway": {"model": "gen4_turbo", "resolution": "720p"}
+  },
+  "clips": [
+    {"name": "approach-v1", "image": "../stills/approach.png", "prompt": "A slow tracking shot as she walks naturally. Same face and clothing."}
+  ]
+}

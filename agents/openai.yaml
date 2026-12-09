@@ -1,0 +1,4 @@
+interface:
+  display_name: "Launch Film"
+  short_description: "Product films with selectable voice and video providers"
+  default_prompt: "Use $launch-film to plan and produce a film for my product with my preferred voice and video providers."

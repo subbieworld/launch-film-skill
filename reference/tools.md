@@ -7,11 +7,13 @@ Setup: `cd tools && npm install` (puppeteer-core), Google Chrome, ffmpeg, Python
 Build the cut-out tools once (macOS, Apple Vision):
 `swiftc -O matte.swift -o matte && swiftc -O cutout.swift -o cutout && swiftc -O heads.swift -o heads`
 
+Read [providers.md](providers.md) for provider selection, connected-tool routing and billing.
+
 ## Sound
 
 | Tool | What it does |
 |---|---|
-| `voice.py <film folder>` | Voices every line in `lines.json` on ElevenLabs (eleven_v4), makes the SFX lines, lays them out into `rough.mp3` and writes `timing.json` (start and end of each line). `--redo 7` or `--redo 1,3` re-voices lines. |
+| `voice.py <film folder>` | Previews missing takes by default. Add `--yes` to generate with ElevenLabs, local Kokoro, or an OpenAI-compatible server; `--provider` overrides configuration. Produces the same `rough.mp3` and `timing.json`. `--redo 7`, `--redo 1,3`, or `--redo all` regenerates selected takes. SFX uses local files or separately selected ElevenLabs. |
 | `music.py <film folder>` | Cuts the song in `lines.json` → `music` into pieces pinned to line numbers (rewind, silence, drop on a downbeat) and writes `mix.mp3` and `music-only.mp3`. |
 | `mix.py` | The final App Shells sound mix: every layer (voice, room sound, whips, thuds) placed in seconds. Copy it per film. It mixes in batches of 60 with `-t END`, because one huge mix hangs or cuts off the end. |
 
@@ -22,7 +24,7 @@ The `lines.json` shape is in `examples/lines.json`: a cast (voice id, stability,
 | Tool | What it does |
 |---|---|
 | `img.py` | OpenRouter image maker (gemini-3-pro-image). One photo per job, with reference photos. It writes a `.json` next to each photo with the prompt, refs and exact cost. `img.py check` shows the key's balance. |
-| `video.py <clips>/prompts.json <name>` | Prints the price and spends nothing. Add `--yes` to make it on fal.ai. It writes `<name>.mp4` and `<name>.json` (prompt, model, request id). Supports `"end"` for an end frame. Example: `examples/prompts.json`. |
+| `video.py <clips>/prompts.json <name>` | Previews without network calls. Choose `--provider fal` or `--provider runway`, then add `--yes` to generate. Writes `<name>.mp4` and a resumable `<name>.json`; use `--resume` after interruption. End/reference support depends on the model. Runway REST billing is separate from app/MCP credits. See `examples/prompts-providers.json` and provider documentation. |
 | `record.mjs` | Records a real page with a scripted cursor, at Retina sharpness. It connects to a signed-in Chrome on port 9333; the window must be in front. Use it for the product's real UI. |
 
 ## Cut-outs and tracking (free, on the Mac)

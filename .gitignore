@@ -7,3 +7,6 @@ node_modules/
 tools/matte
 tools/cutout
 tools/heads
+__pycache__/
+*.pyc
+*.part
