@@ -15,7 +15,9 @@ This repo is everything we learned, written as a shared skill so Codex or Claude
 ### 1. Install for your agent
 
 ```bash
+mkdir -p ~/Developer
 git clone https://github.com/subbieworld/launch-film-skill.git ~/Developer/launch-film-skill
+cd ~/Developer/launch-film-skill
 ```
 
 For **Codex**:
@@ -58,20 +60,29 @@ and uses them where sufficient.
 
 ### 3. Install only the tools you need
 
-For the Python media helpers:
+Run the following commands from the repository root (`~/Developer/launch-film-skill`).
+For the Python media helpers, use Python 3.10+ and ffmpeg (which includes ffprobe):
 
 ```bash
 brew install ffmpeg python
 ```
+
+Check `python3 --version`. If your shell still selects Apple's older Python, use
+your installed `python3.11` (or another 3.10+ interpreter) in the commands below.
+No Python packages or virtual environment are required for the provider helpers.
 
 For local page recording and the bundled HTML renderer, also install Node and
 Google Chrome, then install the renderer dependencies:
 
 ```bash
 brew install node
-cd ~/Developer/launch-film-skill/tools
-npm install
-cp .env.example .env
+npm --prefix tools install
+```
+
+For script API credentials, copy the template once without replacing existing keys:
+
+```bash
+cp -n tools/.env.example tools/.env
 ```
 
 Add only selected provider keys to `tools/.env`, or use environment variables.
@@ -97,7 +108,35 @@ swiftc -O cutout.swift -o cutout
 swiftc -O heads.swift -o heads
 ```
 
-### 4. Preview, then generate within your budget
+### 4. Check setup and preview a first project
+
+For local Kokoro speech and connected fal video:
+
+```bash
+python3 tools/check_setup.py --speech kokoro --video fal --transport connected
+```
+
+The check does not contact services or spend credits. For script-based video use
+`--transport api`; it checks that the selected key is configured without printing
+it. It does not verify account access, model availability or that Kokoro is running.
+
+Create a separate film folder and copy the starter configuration:
+
+```bash
+mkdir -p ~/Movies/launch-film-demo/clips ~/Movies/launch-film-demo/stills
+cp -n examples/lines-kokoro.json ~/Movies/launch-film-demo/lines.json
+cp -n examples/prompts-providers.json ~/Movies/launch-film-demo/clips/prompts.json
+python3 tools/voice.py ~/Movies/launch-film-demo
+python3 tools/video.py ~/Movies/launch-film-demo/clips/prompts.json approach-v1
+```
+
+These previews work without credentials or a running speech server. Before actual
+video generation, put your approved frame at `stills/approach.png` in that film
+folder. Before speech generation, start Kokoro as described in the provider guide.
+The starter voice is configured for Kokoro; add a provider-specific cast voice
+before switching to ElevenLabs or another speech engine.
+
+For an existing film, select its configured providers:
 
 ```bash
 # Voice provider is configured in the film's lines.json:
@@ -107,8 +146,8 @@ python3 tools/video.py /path/to/film/clips/prompts.json approach-v1 --provider f
 python3 tools/video.py /path/to/film/clips/prompts.json approach-v1 --provider runway
 ```
 
-These commands preview without generation. Add `--yes` only when ready to execute
-the selected takes. Video jobs save their IDs immediately; use `--resume` after an
+These commands preview without generation or output writes, including when all takes are already cached. Add `--yes` only when ready to execute
+the selected takes (or rebuild a cached voice mix). Required local tools and keys are checked before submission. Video jobs save their IDs immediately; use `--resume` after an
 interrupted wait/download instead of paying for the same clip again. Voice files
 retain the original `rough.mp3`/`timing.json` editing workflow across providers.
 

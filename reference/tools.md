@@ -8,6 +8,8 @@ Build the cut-out tools once (macOS, Apple Vision):
 `swiftc -O matte.swift -o matte && swiftc -O cutout.swift -o cutout && swiftc -O heads.swift -o heads`
 
 Read [providers.md](providers.md) for provider selection, connected-tool routing and billing.
+Run `python3 tools/check_setup.py --speech kokoro --video fal --transport connected`
+from the repo root to check selected prerequisites without requests or generation.
 
 ## Sound
 

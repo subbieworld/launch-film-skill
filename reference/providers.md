@@ -21,7 +21,10 @@ the billing route deliberately; never use API billing as an invisible fallback.
 
 Add `speech` to the existing `lines.json`. Legacy files default to ElevenLabs.
 Use provider-specific cast `voices` so switching cannot reuse an ElevenLabs ID
-as a Kokoro voice. A legacy cast `voice` is still accepted as a fallback.
+as a Kokoro voice. A legacy cast `voice` is accepted only for the provider selected in the file
+(default ElevenLabs). A CLI switch requires a `voices` entry for the target provider;
+an unrelated voice ID is never reused. Per-provider `models` overrides a legacy
+cast `model`, which applies only to the file's original provider.
 
 ```json
 {
@@ -53,7 +56,8 @@ python3 tools/voice.py /path/to/film --provider elevenlabs --redo all --yes
 ```
 
 The first command previews without requests or writes. `--dry-run` forces preview
-even when `--yes` is present. `--redo 7` and `--redo 1,3` still work. Existing takes
+even when `--yes` is present. A normal invocation also always previews; use
+`--yes` to rebuild timing/mixes from cached takes without generating new speech. `--redo 7` and `--redo 1,3` still work. Existing takes
 with a changed text/provider/model/voice are rejected until explicitly selected
 for redo. Legacy takes without metadata are reused only in the ElevenLabs route.
 Raw takes stay at `lines/NN-who.mp3`; tightened copies, `rough.mp3` and `timing.json`
@@ -96,7 +100,8 @@ Or choose `"sound_effects": {"provider": "elevenlabs"}` to authorize that provid
 as part of the film's approved sound plan. The legacy ElevenLabs route retains
 ElevenLabs SFX by default. Kokoro/compatible routes fail preflight if an SFX line
 has no file and ElevenLabs was not explicitly selected; they never silently send
-the sound plan to a paid service. All lines are preflighted before generating.
+the sound plan to a paid service. All lines, required local tools and required ElevenLabs credentials are preflighted
+before generating, including when only a later SFX line needs the key.
 
 ## Video: fal or Runway
 
@@ -153,6 +158,10 @@ The Kling 2.5 adapter maps `end` to its actual `tail_image_url` field.
 `<name>.json` records submission intent before POST, then the job ID and status
 URLs immediately after acceptance, so a timeout can resume without repaying.
 It is saved alongside `<name>.mp4`; intentional new takes need new names.
+Resume uses the manifest even if the prompts file was moved or edited: pass a
+prompts path in the same folder. It refreshes output URLs through the task endpoint
+before download, since signed URLs can expire. Missing local credentials/tools
+fail before creating a submission manifest.
 If status remains `SUBMITTING` with no job ID, check the provider dashboard: a
 lost HTTP response may still have created a charged job. Do not blindly repeat.
 Keep manifests private: they may include temporary signed asset URLs, but never
@@ -170,6 +179,20 @@ API references checked December 2026:
 - [Separate Runway API billing](https://help.runwayml.com/hc/en-us/articles/50683115755155-Runway-API-FAQs)
 - [fal Kling 4](https://fal.ai/models/kling/v4/image-to-video)
 - [Kokoro-FastAPI](https://github.com/remsky/Kokoro-FastAPI)
+
+## Setup check
+
+From the repository root, run:
+
+```bash
+python3 tools/check_setup.py --speech kokoro --video fal --transport connected
+python3 tools/check_setup.py --speech elevenlabs --video runway --transport api
+```
+
+Only the selected routes are checked. Connected video routes need no script key.
+The check reports installed binaries and configured key presence, with values
+hidden; it never contacts a service or verifies a model/server/account. Follow it
+with the actual project's voice/video preview to validate provider settings.
 
 ## Offline checks
 

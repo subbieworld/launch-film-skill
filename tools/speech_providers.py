@@ -19,6 +19,7 @@ def speech_config(spec, provider=None):
         config = {}
     config.update(spec.get('speech', {}).get('providers', {}).get(selected, {}))
     config['provider'] = selected
+    config['_original_provider'] = original
     if selected == 'kokoro':
         config.setdefault('base_url', setting('KOKORO_BASE_URL', 'http://localhost:8880/v1'))
         config.setdefault('model', 'kokoro')
@@ -41,12 +42,14 @@ def speech_config(spec, provider=None):
 
 def speech_plan(line, cast, config):
     provider = config['provider']
-    voice = cast.get('voices', {}).get(provider) or cast.get('voice')
+    voice = cast.get('voices', {}).get(provider)
+    if not voice and provider == config.get('_original_provider', provider):
+        voice = cast.get('voice')
     if not voice:
-        raise ValueError(f'Missing cast voice for {provider}.')
-    model = cast.get('models', {}).get(provider) or config['model']
+        raise ValueError(f'Missing cast voices.{provider}; voice IDs are not portable between providers.')
+    legacy_model = cast.get('model') if provider == config.get('_original_provider', provider) else None
+    model = cast.get('models', {}).get(provider) or legacy_model or config['model']
     if provider == 'elevenlabs':
-        model = cast.get('model', model)
         body = {'text': line['text'], 'model_id': model, 'voice_settings': {
             'stability': cast.get('stability', .45), 'similarity_boost': .85,
             'style': cast.get('style', .2), 'use_speaker_boost': True}}
@@ -61,6 +64,13 @@ def speech_plan(line, cast, config):
                 'response_format': 'mp3', 'speed': cast.get('speed', config.get('speed', 1.0))}
         url = config['base_url'].rstrip('/') + '/audio/speech'
     return {'provider': provider, 'url': url, 'body': body}
+
+
+def preflight(plans):
+    # Check all required credentials before any line is generated. Local/compatible
+    # servers may run without authentication; no hosted-provider fallback is made.
+    if any(plan['provider'] == 'elevenlabs' for plan in plans):
+        credential('ELEVENLABS_API_KEY')
 
 
 def synthesize(plan, config):

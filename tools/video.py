@@ -7,18 +7,20 @@ python3 tools/video.py clips/prompts.json shot-name --resume
 """
 import argparse
 import json
+import subprocess
 import sys
 import time
 import urllib.request
 from pathlib import Path
 
 from provider_common import safe_name, write_json
-from video_providers import payload, plan_video, poll, submit, video_config
+from video_providers import payload, plan_video, poll, preflight, submit, video_config
 
 
 def finish(job, side, out, timeout):
     deadline = time.monotonic() + timeout
-    url = job.get('output_url')
+    # Refresh via the task on every resume: cached signed download URLs can expire.
+    url = None
     while not url:
         status, url = poll(job)
         job['status'] = status
@@ -56,11 +58,6 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.timeout <= 0:
         raise ValueError('--timeout must be positive.')
-    spec = json.loads(args.spec.read_text())
-    clips = [c for c in spec['clips'] if c['name'] == args.name]
-    if len(clips) != 1:
-        raise ValueError('Expected exactly one matching clip name.')
-    clip = clips[0]
     side = args.spec.parent / (args.name + '.json')
     out = args.spec.parent / (args.name + '.mp4')
     if side.resolve() == args.spec.resolve():
@@ -73,6 +70,11 @@ def main(argv=None):
             raise ValueError('No resumable job URL. Check the provider dashboard before starting a new take.')
         finish(job, side, out, args.timeout)
         return
+    spec = json.loads(args.spec.read_text())
+    clips = [c for c in spec['clips'] if c['name'] == args.name]
+    if len(clips) != 1:
+        raise ValueError('Expected exactly one matching clip name.')
+    clip = clips[0]
     config = video_config(spec, args.provider, args.model)
     plan = plan_video(config, clip)
     print(f"{args.name}: {plan['provider']} / {plan['model']}, {plan['duration']} s; {plan['estimate']:.2f} {plan['unit']}")
@@ -82,11 +84,12 @@ def main(argv=None):
         return
     if side.exists() or out.exists():
         raise ValueError('Output/job already exists. Use --resume, or a new clip name for an intentional new take.')
+    preflight(plan, clip)
     body = payload(plan, config, clip, args.spec.parent)
     job = {**plan, 'prompt': clip['prompt'], 'image': clip.get('image'), 'end': clip.get('end'),
            'refs': clip.get('refs', []), 'created_at': time.strftime('%Y-%m-%dT%H:%M:%S%z')}
     # A lost submission response must not invite an automatic second paid job.
-    write_json(side, {**job, 'status': 'SUBMITTING'})
+    write_json(side, {**job, 'status': 'SUBMITTING'}, exclusive=True)
     job.update(submit(plan, body))
     job['status'] = 'QUEUED'
     write_json(side, job)
@@ -97,5 +100,9 @@ def main(argv=None):
 if __name__ == '__main__':
     try:
         main()
+    except subprocess.TimeoutExpired:
+        sys.exit('Reference image preparation timed out; no generation was submitted.')
+    except subprocess.CalledProcessError:
+        sys.exit('Reference image preparation failed. Check the image path/format and ffmpeg installation; no generation was submitted.')
     except (ValueError, RuntimeError, KeyError, OSError) as error:
         sys.exit(str(error))

@@ -19,8 +19,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from provider_common import fingerprint, safe_name, write_json
-from speech_providers import PROVIDERS, sound_plan, speech_config, speech_plan, synthesize
+from provider_common import fingerprint, require_binaries, safe_name, write_json
+from speech_providers import PROVIDERS, preflight, sound_plan, speech_config, speech_plan, synthesize
 
 DEFAULT_GAP = 0.3
 
@@ -69,16 +69,18 @@ def main():
         if needed:
             print(f"  {out.name}: {plan['provider']}")
     print('Local Kokoro has no hosted inference charge; remote service pricing depends on model/account. SFX may use a separate provider.')
-    if args.dry_run or (pending and not args.yes):
+    if args.dry_run or not args.yes:
         print('Preview only. Use --yes for the selected takes; no requests sent.')
         return
+    require_binaries('ffmpeg', 'ffprobe')
+    preflight([plan for plan, _, _, needed in plans if needed])
     (folder / 'lines').mkdir(exist_ok=True)
     for plan, stamp, out, needed in plans:
         if not needed:
             continue
         temp = out.with_name(out.stem + '.pending.mp3')
         if plan['provider'] == 'file':
-            subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', plan['file'], '-b:a', '192k', str(temp)], check=True)
+            subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-y', '-i', plan['file'], '-b:a', '192k', str(temp)], check=True, timeout=600)
         else:
             temp.write_bytes(synthesize(plan, config))
         if duration(temp) <= 0:
@@ -100,7 +102,7 @@ def main():
             chain += f",atempo={tempo}"
         if ln.get("volume_db"):
             chain += f",volume={ln['volume_db']}dB"
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(f), "-af", chain, "-b:a", "192k", str(out)], check=True)
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(f), "-af", chain, "-b:a", "192k", str(out)], check=True, timeout=600)
         tight.append(out)
     files = tight
     gap_scale = spec.get("gap_scale", 1.0)
@@ -116,20 +118,25 @@ def main():
     total = max(x["end"] for x in timing) + 1.0
     (folder / "timing.json").write_text(json.dumps({"seconds": round(total, 2), "lines": timing}, indent=1))
 
-    args, mix = ["ffmpeg", "-v", "error", "-y"], []
+    args, mix = ["ffmpeg", "-nostdin", "-v", "error", "-y"], []
     for k, x in enumerate(timing):
         args += ["-i", str(folder / x["file"])]
         ms = int(x["start"] * 1000)
         mix.append(f"[{k}:a]adelay={ms}|{ms}[a{k}]")
     labels = "".join(f"[a{k}]" for k in range(len(timing)))
-    mix.append(f"{labels}amix=inputs={len(timing)}:normalize=0,apad,atrim=0:{total}[out]")
+    # Bound padding at the filter itself: an infinite apad can stall FFmpeg at EOF.
+    mix.append(f"{labels}amix=inputs={len(timing)}:normalize=0:duration=longest,apad=whole_dur={total},atrim=duration={total}[out]")
     subprocess.run(args + ["-filter_complex", ";".join(mix), "-map", "[out]", "-t", str(total), "-b:a", "192k",
-                           str(folder / "rough.mp3")], check=True)
+                           str(folder / "rough.mp3")], check=True, timeout=600)
     print(f"rough.mp3: {total:.1f} s, {len(timing)} lines")
 
 
 if __name__ == "__main__":
     try:
         main()
+    except subprocess.TimeoutExpired:
+        sys.exit("Local audio processing timed out. Generated takes are retained; rerun with --yes to rebuild from cache.")
+    except subprocess.CalledProcessError:
+        sys.exit("Audio processing failed. Check source files and ffmpeg output; completed takes are retained.")
     except (ValueError, RuntimeError, KeyError, OSError) as error:
         sys.exit(str(error))

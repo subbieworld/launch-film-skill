@@ -19,9 +19,22 @@ import speech_providers as speech
 import video
 import video_providers as vp
 import voice
+import check_setup
 
 
 class SpeechTests(unittest.TestCase):
+    def test_provider_model_beats_legacy_cast_model(self):
+        config = speech.speech_config({})
+        plan = speech.speech_plan({'text': 'Hello'}, {'voice': 'abc', 'model': 'old', 'models': {'elevenlabs': 'chosen'}}, config)
+        self.assertEqual(plan['body']['model_id'], 'chosen')
+
+    def test_provider_switch_requires_explicit_voice_mapping(self):
+        config = speech.speech_config({}, 'kokoro')
+        with self.assertRaisesRegex(ValueError, 'not portable'):
+            speech.speech_plan({'text': 'Hello'}, {'voice': 'eleven-id'}, config)
+        config = speech.speech_config({'speech': {'provider': 'kokoro'}})
+        self.assertEqual(speech.speech_plan({'text': 'Hello'}, {'voice': 'af_heart'}, config)['body']['voice'], 'af_heart')
+
     def test_legacy_elevenlabs_payload(self):
         config = speech.speech_config({})
         plan = speech.speech_plan({'text': '[excited] Hello'}, {'voice': 'abc', 'stability': .3}, config)
@@ -75,6 +88,20 @@ class SpeechTests(unittest.TestCase):
                 'lines': [{'who': 'N', 'text': 'hello'}, {'who': 'SFX', 'text': 'scratch'}]}))
             with patch.object(sys, 'argv', ['voice.py', tmp, '--yes']), patch.object(voice, 'synthesize') as call:
                 with self.assertRaises(ValueError):
+                    voice.main()
+            call.assert_not_called()
+            self.assertFalse((root / 'lines').exists())
+
+    def test_missing_tools_or_later_sfx_key_prevents_all_paid_calls(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            spec = {'speech': {'provider': 'kokoro'}, 'sound_effects': {'provider': 'elevenlabs'},
+                    'cast': {'N': {'voice': 'af_heart'}}, 'lines': [{'who': 'N', 'text': 'hello'}, {'who': 'SFX', 'text': 'scratch'}]}
+            (root / 'lines.json').write_text(json.dumps(spec))
+            with patch.object(sys, 'argv', ['voice.py', tmp, '--yes']), patch.object(voice, 'synthesize') as call, contextlib.redirect_stdout(io.StringIO()):
+                with patch.object(common.shutil, 'which', return_value=None), self.assertRaisesRegex(ValueError, 'Missing local tools'):
+                    voice.main()
+                with patch.object(common.shutil, 'which', return_value='/test/tool'), patch.object(common, 'setting', return_value=None), self.assertRaisesRegex(ValueError, 'ELEVENLABS_API_KEY'):
                     voice.main()
             call.assert_not_called()
             self.assertFalse((root / 'lines').exists())
@@ -153,7 +180,7 @@ class VideoTests(unittest.TestCase):
             root = Path(tmp)
             spec = root / 'prompts.json'
             spec.write_text(json.dumps(self.spec))
-            with patch.object(video, 'payload', return_value={}), patch.object(video, 'submit', return_value={
+            with patch.object(video, 'preflight'), patch.object(video, 'payload', return_value={}), patch.object(video, 'submit', return_value={
                 'request_id': 'id123', 'status_url': 'https://queue.fal.run/status', 'response_url': 'https://queue.fal.run/result'}) as submit, \
                 patch.object(video, 'poll', return_value=('IN_PROGRESS', None)), patch.object(video.time, 'monotonic', side_effect=[0, 10]), contextlib.redirect_stdout(io.StringIO()):
                 with self.assertRaisesRegex(RuntimeError, 'resume'):
@@ -173,10 +200,51 @@ class VideoTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             spec = Path(tmp) / 'prompts.json'
             spec.write_text(json.dumps(self.spec))
-            with patch.object(video, 'payload', return_value={}), patch.object(video, 'submit', side_effect=RuntimeError('lost response')), contextlib.redirect_stdout(io.StringIO()):
+            with patch.object(video, 'preflight'), patch.object(video, 'payload', return_value={}), patch.object(video, 'submit', side_effect=RuntimeError('lost response')), contextlib.redirect_stdout(io.StringIO()):
                 with self.assertRaises(RuntimeError):
                     video.main([str(spec), 'shot', '--yes'])
             self.assertEqual(json.loads((Path(tmp) / 'shot.json').read_text())['status'], 'SUBMITTING')
+
+    def test_missing_key_does_not_leave_submission_intent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            spec = root / 'prompts.json'
+            spec.write_text(json.dumps(self.spec))
+            with patch.object(common, 'setting', return_value=None), patch.object(video, 'submit') as submit, contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaisesRegex(ValueError, 'FAL_KEY'):
+                    video.main([str(spec), 'shot', '--yes'])
+            submit.assert_not_called()
+            self.assertFalse((root / 'shot.json').exists())
+
+    def test_concurrent_job_reservation_prevents_second_submission(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            spec = root / 'prompts.json'
+            spec.write_text(json.dumps(self.spec))
+            def another_process_reserves(*args):
+                (root / 'shot.json').write_text('{"status":"SUBMITTING"}')
+                return {}
+            with patch.object(video, 'preflight'), patch.object(video, 'payload', side_effect=another_process_reserves), \
+                 patch.object(video, 'submit') as submit, contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaises(FileExistsError):
+                    video.main([str(spec), 'shot', '--yes'])
+            submit.assert_not_called()
+
+    def test_resume_refreshes_expired_url_without_original_spec(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'shot.json').write_text(json.dumps({'provider': 'runway', 'status_url': vp.RUNWAY + '/tasks/id',
+                'request_id': 'id', 'output_url': 'https://expired.example/video.mp4'}))
+            with patch.object(video, 'submit') as submit, patch.object(video, 'poll', return_value=('SUCCEEDED', 'https://fresh.example/video.mp4')), \
+                 patch.object(video.urllib.request, 'urlopen', return_value=io.BytesIO(b'video')) as download, contextlib.redirect_stdout(io.StringIO()):
+                video.main([str(root / 'removed-prompts.json'), 'shot', '--resume'])
+            submit.assert_not_called()
+            self.assertEqual(download.call_args.args[0], 'https://fresh.example/video.mp4')
+
+    def test_edit_endpoint_is_not_silently_rerouted(self):
+        config = vp.video_config({**self.spec, 'model': 'kling/v4/video-to-video/edit'})
+        with self.assertRaisesRegex(ValueError, 'editing'):
+            vp.plan_video(config, self.clip)
 
 
 @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'ffmpeg and ffprobe required')
@@ -188,7 +256,7 @@ class AudioPipelineTests(unittest.TestCase):
             with wave.open(str(sample), 'wb') as wav:
                 wav.setparams((1, 2, 24000, 0, 'NONE', 'not compressed'))
                 wav.writeframes(b''.join(struct.pack('<h', int(5000 * math.sin(2 * math.pi * 440 * n / 24000))) for n in range(12000)))
-            encoded = subprocess.check_output(['ffmpeg', '-v', 'error', '-i', str(sample), '-f', 'mp3', '-'])
+            encoded = subprocess.check_output(['ffmpeg', '-v', 'error', '-i', str(sample), '-f', 'mp3', '-'], timeout=15)
             spec = {'speech': {'provider': 'kokoro'}, 'cast': {'N': {'voices': {'kokoro': 'af_heart', 'elevenlabs': 'id'}}},
                     'lines': [{'who': 'N', 'text': 'Hello', 'gap': -.1}, {'who': 'SFX', 'file': 'sample.wav', 'text': 'tone'}]}
             (root / 'lines.json').write_text(json.dumps(spec))
@@ -196,6 +264,12 @@ class AudioPipelineTests(unittest.TestCase):
                 voice.main()
                 voice.main()
             self.assertEqual(call.call_count, 1)
+            before = {str(p.relative_to(root)): (p.read_bytes(), p.stat().st_mtime_ns) for p in root.rglob('*') if p.is_file()}
+            with patch.object(sys, 'argv', ['voice.py', tmp]), patch.object(voice, 'synthesize') as call, contextlib.redirect_stdout(io.StringIO()):
+                voice.main()
+            call.assert_not_called()
+            after = {str(p.relative_to(root)): (p.read_bytes(), p.stat().st_mtime_ns) for p in root.rglob('*') if p.is_file()}
+            self.assertEqual(before, after, 'Preview of cached takes must not rebuild files')
             timing = json.loads((root / 'timing.json').read_text())
             self.assertEqual(len(timing['lines']), 2)
             self.assertGreater(voice.duration(root / 'rough.mp3'), 1)
@@ -204,6 +278,18 @@ class AudioPipelineTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'different text/provider'):
                     voice.main()
             call.assert_not_called()
+
+
+class SetupTests(unittest.TestCase):
+    def test_connected_route_does_not_require_api_key(self):
+        with patch.object(check_setup, 'require_binaries'), patch.object(check_setup, 'setting', return_value=None) as setting, contextlib.redirect_stdout(io.StringIO()):
+            self.assertTrue(check_setup.check(video='runway', transport='connected'))
+        setting.assert_not_called()
+
+    def test_api_route_requires_only_selected_provider_key(self):
+        with patch.object(check_setup, 'require_binaries'), patch.object(check_setup, 'setting', return_value=None) as setting, contextlib.redirect_stdout(io.StringIO()):
+            self.assertFalse(check_setup.check(video='fal', transport='api'))
+        setting.assert_called_once_with('FAL_KEY')
 
 
 if __name__ == '__main__':

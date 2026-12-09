@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -27,6 +28,12 @@ def credential(name):
     return value
 
 
+def require_binaries(*names):
+    missing = [name for name in names if not shutil.which(name)]
+    if missing:
+        raise ValueError('Missing local tools: ' + ', '.join(missing) + '. Install ffmpeg (includes ffprobe) before generation.')
+
+
 def request(url, body=None, headers=None, binary=False):
     req = urllib.request.Request(url, data=None if body is None else json.dumps(body).encode(),
                                  headers={'Content-Type': 'application/json', **(headers or {})})
@@ -41,8 +48,13 @@ def request(url, body=None, headers=None, binary=False):
     return data if binary else json.loads(data)
 
 
-def write_json(path, value):
+def write_json(path, value, exclusive=False):
     path = Path(path)
+    if exclusive:
+        # Reserve a paid job name atomically across concurrent CLI invocations.
+        with path.open('x') as target:
+            target.write(json.dumps(value, indent=2) + '\n')
+        return
     temp = path.with_suffix(path.suffix + '.tmp')
     temp.write_text(json.dumps(value, indent=2) + '\n')
     temp.replace(path)

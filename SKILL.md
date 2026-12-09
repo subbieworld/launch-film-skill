@@ -31,7 +31,9 @@ its scene and motion guidance to the current brief.
 
 Read [providers.md](reference/providers.md) for configuration, endpoint limits,
 local Kokoro setup, connected-tool routing and examples. Read
-[tools.md](reference/tools.md) before executing bundled helpers.
+[tools.md](reference/tools.md) before executing bundled helpers. Use
+`tools/check_setup.py` with the selected speech/video route to diagnose missing
+local tools or keys without generation; then preview the actual film config.
 
 - Speech: ElevenLabs, local Kokoro, or another OpenAI-compatible speech server.
   Voice IDs and acting controls differ by provider; cast and audition accordingly.

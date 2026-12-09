@@ -4,7 +4,7 @@ import re
 import subprocess
 from urllib.parse import urlparse
 
-from provider_common import credential, request
+from provider_common import credential, request, require_binaries
 
 RUNWAY = 'https://api.dev.runwayml.com/v1'
 FAL = 'https://queue.fal.run'
@@ -32,9 +32,9 @@ def video_config(spec, provider=None, model=None):
 def image_uri(path):
     if str(path).startswith('https://'):
         return str(path)
-    jpg = subprocess.run(['ffmpeg', '-v', 'error', '-i', str(path), '-vf', "scale='min(1920,iw)':-2",
+    jpg = subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-i', str(path), '-vf', "scale='min(1920,iw)':-2",
                           '-q:v', '2', '-f', 'image2', '-c:v', 'mjpeg', '-'],
-                         capture_output=True, check=True).stdout
+                         capture_output=True, check=True, timeout=120).stdout
     uri = 'data:image/jpeg;base64,' + base64.b64encode(jpg).decode()
     if len(uri) > 5 * 1024 * 1024:
         raise ValueError('Reference exceeds 5MB data URI limit; supply a smaller image or hosted HTTPS URL.')
@@ -75,6 +75,8 @@ def plan_video(config, clip):
     if not re.fullmatch(r'[A-Za-z0-9_-]+(?:/[A-Za-z0-9_.-]+)+', model) or '..' in model:
         raise ValueError('Invalid fal model endpoint.')
     if model.startswith('kling/v4/'):
+        if model not in ('kling/v4/text-to-video', 'kling/v4/image-to-video', 'kling/v4/reference-to-video'):
+            raise ValueError('Unsupported Kling 4 endpoint; editing is not a generation route.')
         if 'generate_audio' in config:
             raise ValueError('Kling 4 has no generate_audio control. Remove that field and discard native audio in the edit if needed.')
         if clip.get('image') and clip.get('refs'):
@@ -131,6 +133,13 @@ def payload(plan, config, clip, directory):
         if clip.get('end'):
             body['tail_image_url'] = image(clip['end'])
     return body
+
+
+def preflight(plan, clip):
+    credential('RUNWAYML_API_SECRET' if plan['provider'] == 'runway' else 'FAL_KEY')
+    images = [clip.get('image'), clip.get('end'), *clip.get('refs', [])]
+    if any(value and not value.startswith('https://') for value in images):
+        require_binaries('ffmpeg')
 
 
 def api(provider, url, body=None):
