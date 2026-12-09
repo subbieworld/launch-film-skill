@@ -1,0 +1,5 @@
+{
+  "speech": {"provider": "kokoro", "model": "kokoro"},
+  "cast": {"N": {"voices": {"kokoro": "af_heart"}}},
+  "lines": [{"who": "N", "text": "[calm] Your next move, clear.", "spoken_text": "Your next move, clear."}]
+}
