@@ -1,0 +1,724 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<!-- The launch demo stage. render.mjs calls window.setup(spec, size) once, then window.seek(t) for every frame.
+     Nothing plays in real time: every moment is drawn from t, so frames can render in any order on many Chromes.
+     Look: App Shells site (white, Inter Tight, Geist Mono). Moves: slow-fast-slow, about 0.45 s. -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500&display=block" rel="stylesheet">
+<style>
+  @font-face { font-family: NY; src: url(file:///System/Library/Fonts/NewYork.ttf); font-weight: 400 1000; }
+  @font-face { font-family: NY; font-style: italic; src: url(file:///System/Library/Fonts/NewYorkItalic.ttf); font-weight: 400 1000; }
+  html, body { margin: 0; background: #fff; overflow: hidden; }
+  #stage { position: relative; width: 1920px; height: 1080px; overflow: hidden; background: #fff; font-family: 'Inter Tight', sans-serif; }
+  .panel { position: absolute; overflow: hidden; background: #111; }
+  .panel .img { position: absolute; inset: 0; background-size: cover; background-repeat: no-repeat; transform-origin: 50% 45%; }
+  .shade { position: absolute; left: 0; right: 0; bottom: 0; height: 55%; pointer-events: none;
+    background: linear-gradient(to top, rgba(0,0,0,.55), rgba(0,0,0,.18) 55%, rgba(0,0,0,0)); }
+  .line { position: absolute; left: 0; right: 0; bottom: 13%; text-align: center; color: #fff; padding: 0 5%;
+    font-weight: 600; letter-spacing: -0.04em; line-height: 1.02; text-shadow: 0 2px 30px rgba(0,0,0,.35); }
+  /* The painted world (App Shells home page, 12-07): New York serif, white on the sky. */
+  .serif { position: absolute; left: 0; right: 0; text-align: center; color: #fffaf0; font-family: 'New York', 'Iowan Old Style', Georgia, serif;
+    font-weight: 500; letter-spacing: -0.025em; line-height: 1.04; text-shadow: 0 2px 6px rgba(20,16,30,.25), 0 4px 50px rgba(20,16,30,.45); }
+  .serif span { display: inline-block; margin: 0 0.12em; }
+  .abs { position: absolute; }
+  .line span { display: inline-block; margin: 0 0.11em; will-change: transform, filter, opacity; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute"><filter id="smear" x="-10%" width="120%" y="0" height="100%"><feGaussianBlur id="smearBlur" stdDeviation="0 0" /></filter></svg>
+<div id="stage"></div>
+<script>
+const W = 1920, H = 1080;
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const lerp = (a, b, k) => a + (b - a) * k;
+// Slow-fast-slow, the way the reference moves (measured about 0.45 s).
+const inOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+const outBack = (t) => { const c = 1.6; return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2); };
+const ramp = (t, start, dur) => clamp((t - start) / dur);
+
+let spec, stage;
+const scenes = {};
+
+// ---------- Scene: hook. People at their computers; each new voice slides in as a new panel. ----------
+// spec: {type: "hook", start, end, people: [{img, focus: 0.45, bubble, at}], rewind: {at, dur}}
+scenes.hook = {
+  build(s, root) {
+    s.els = s.people.map((p) => {
+      const panel = document.createElement('div'); panel.className = 'panel';
+      const img = document.createElement('div'); img.className = 'img';
+      img.style.backgroundImage = `url("${p.img}")`;
+      img.style.backgroundPosition = `${(p.focus ?? 0.5) * 100}% 50%`;
+      const shade = document.createElement('div'); shade.className = 'shade';
+      const b = document.createElement('div'); b.className = 'line';
+      b.words = p.bubble.split(' ').map((w) => { const sp = document.createElement('span'); sp.textContent = w; b.append(sp); return sp; });
+      // A moving clip (made from the still) replaces the still when there is one.
+      let video = null;
+      if (p.video) {
+        video = document.createElement('video'); video.className = 'img'; video.muted = true; video.preload = 'auto';
+        video.playsInline = true; video.src = p.video;
+        Object.assign(video.style, { width: '100%', height: '100%', objectFit: 'cover', objectPosition: `${(p.focus ?? 0.5) * 100}% 50%` });
+        img.style.display = 'none';
+      }
+      panel.append(img, ...(video ? [video] : []), shade, b); root.append(panel);
+      return { panel, img, video, b, shade };
+    });
+  },
+  // Layout n = how many people are on screen (1, 2, 3), as a smooth number.
+  rects(n) {
+    const m = 18, out = [];
+    const layout = (count) => {
+      if (count === 1) return [[0, 0, W, H, 0], [W + m, m, (W - 3 * m) / 2, H - 2 * m, 28], [W * 2, m, (W - 4 * m) / 3, H - 2 * m, 28]];
+      if (count === 2) { const w = (W - 3 * m) / 2; return [[m, m, w, H - 2 * m, 28], [2 * m + w, m, w, H - 2 * m, 28], [W + m, m, (W - 4 * m) / 3, H - 2 * m, 28]]; }
+      const w = (W - 4 * m) / 3; return [[m, m, w, H - 2 * m, 28], [2 * m + w, m, w, H - 2 * m, 28], [3 * m + 2 * w, m, w, H - 2 * m, 28]];
+    };
+    const lo = Math.floor(clamp(n, 1, 3)), hi = Math.min(3, lo + 1), k = n - lo;
+    const A = layout(lo), B = layout(hi);
+    for (let i = 0; i < 3; i++) out.push(A[i].map((v, j) => lerp(v, B[i][j], k)));
+    return out;
+  },
+  async seek(s, t) {
+    const P = s.people, MOVE = 0.45, waits = [];
+    // How many people are in: each arrival eases in over MOVE seconds, starting just before their line.
+    let n = 1;
+    for (let i = 1; i < P.length; i++) n += inOut(ramp(t, P[i].at - 0.12, MOVE));
+    // The rewind: everything runs back to one person, fast and blurred (a record pulled backwards).
+    let blur = 0, shake = 0, back = 0;
+    if (s.rewind) {
+      back = clamp((t - s.rewind.at) / s.rewind.dur);
+      if (back > 0) {
+        const e = back * back; // speeds up like a hand pulling the record
+        n = lerp(n, 1, e);
+        blur = Math.sin(Math.PI * back) * 14;
+        shake = Math.sin(t * 90) * 10 * Math.sin(Math.PI * back);
+      }
+    }
+    const R = this.rects(n);
+    s.els.forEach((el, i) => {
+      const [x, y, w, h, r] = R[i];
+      Object.assign(el.panel.style, { left: `${x + shake}px`, top: `${y}px`, width: `${w}px`, height: `${h}px`, borderRadius: `${r}px`,
+        filter: blur ? `blur(${blur.toFixed(1)}px)` : 'none', display: x > W ? 'none' : 'block' });
+      // A slow push-in on each photo from the moment it arrives.
+      const life = clamp((t - (i === 0 ? s.start : P[i].at)) / 6);
+      el.img.style.transform = `scale(${lerp(1.08, 1.0, inOut(life)).toFixed(4)})`;
+      // The clip plays from the person's arrival (slowed just enough to last until the rewind), then runs
+      // backwards on the scratch, faster and faster, like the record being pulled back.
+      if (el.video && el.video.duration) {
+        const a = i === 0 ? s.start : P[i].at - 0.12, d = el.video.duration - 0.05;
+        const until = s.rewind ? s.rewind.at : s.end, rate = Math.min(1, d / Math.max(0.1, until - a));
+        let vt = clamp((Math.min(t, until) - a) * rate, 0, d);
+        if (back > 0) vt *= 1 - Math.pow(back, 1.5);
+        el.video.style.transform = el.img.style.transform;
+        if (Math.abs(el.video.currentTime - vt) > 0.001) {
+          waits.push(new Promise((r) => { const done = () => { el.video.removeEventListener('seeked', done); r(); };
+            el.video.addEventListener('seeked', done); setTimeout(done, 3000); el.video.currentTime = vt; }));
+        }
+      }
+      // The line comes on a word at a time (one word every 0.1 s, measured on the One film): each word rises
+      // a third of its height from below, sharpening as it lands. On the rewind the words drop out, last first.
+      const words = el.b.words, n = words.length;
+      el.b.style.fontSize = `${w < 700 ? 58 : w < 1000 ? 76 : 104}px`;
+      words.forEach((sp, j) => {
+        const wt = inOut(ramp(t, P[i].at + 0.04 + j * 0.1, 0.24));
+        const gone = back > 0 ? inOut(ramp(back, 0.04 * (n - 1 - j) + 0.06 * (P.length - 1 - i), 0.3)) : 0;
+        const k = wt * (1 - gone);
+        sp.style.opacity = k.toFixed(3);
+        sp.style.transform = `translateY(${((1 - wt) * 0.34 + gone * 0.2).toFixed(3)}em)`;
+        sp.style.filter = k < 0.999 ? `blur(${((1 - k) * 8).toFixed(1)}px)` : 'none';
+      });
+      el.shade.style.opacity = clamp(ramp(t, P[i].at - 0.1, 0.4) * (1 - (back > 0 ? back : 0))).toFixed(3);
+    });
+    await Promise.all(waits);
+  },
+};
+
+// ---------- Painted world helpers ----------
+const el = (tag, css, parent, src) => { const e = document.createElement(tag); e.className = 'abs'; if (css) e.style.cssText = css; if (src) e.src = src; parent.append(e); return e; };
+// A serif line that comes on a word at a time, spread over the spoken line, and leaves together.
+// {text, at, end, out, y, size}: out = when it goes (defaults to the end of the scene).
+function makeLine(l, root) {
+  const d = document.createElement('div'); d.className = 'serif'; d.style.top = `${l.y ?? 84}px`; d.style.fontSize = `${l.size ?? 132}px`;
+  d.words = l.text.split(' ').map((w) => { const s = document.createElement('span'); s.textContent = w; d.append(s); return s; }); root.append(d); return d;
+}
+function drawLine(d, l, t) {
+  const n = d.words.length, step = l.steps ? 0 : Math.min(0.24, ((l.end - l.at) * 0.78) / n), gone = inOut(ramp(t, l.out ?? 1e9, 0.16));
+  d.words.forEach((s, j) => {
+    const k = 1 - Math.pow(1 - ramp(t, l.at + (l.steps ? l.steps[j] : j * step) - 0.04, 0.3), 3), a = k * (1 - gone);
+    s.style.opacity = a.toFixed(3); s.style.transform = `translateY(${((1 - k) * 0.34 - gone * 0.12).toFixed(3)}em)`;
+    s.style.filter = a < 0.999 ? `blur(${((1 - a) * 9).toFixed(1)}px)` : 'none';
+  });
+}
+// Dust in the sun: seeded, drifting, drawn from t.
+function makeDust(root, n = 46) { let r = 7; const rnd = () => (r = (r * 16807) % 2147483647) / 2147483647;
+  return [...Array(n)].map(() => { const s = 2 + rnd() * 5, e = el('div', `width:${s}px;height:${s}px;border-radius:50%;background:#ffe9b8;filter:blur(${(rnd() * 1.6).toFixed(1)}px)`, root);
+    return { e, x: rnd() * W, y: rnd() * H, vx: 8 + rnd() * 26, vy: -6 - rnd() * 16, p: rnd() * 6 }; }); }
+function drawDust(dust, t) { for (const d of dust) { const x = (d.x + d.vx * t + 4000) % W, y = (((d.y + d.vy * t) % H) + H) % H;
+  d.e.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`; d.e.style.opacity = (0.28 + 0.3 * Math.sin(t * 1.4 + d.p)).toFixed(2); } }
+// A springy arrival: past the mark once, then settles.
+const spring = (k) => (k <= 0 ? 0 : k >= 1 ? 1 : 1 - Math.exp(-6.2 * k) * Math.cos(8.2 * k) * (1 - k * k * k));
+
+// ---------- Scene: trio. Cut-out people in front of a painted view, arriving one by one; a rewind runs it all backwards. ----------
+// spec: {type: "trio", far, near, people: [{img, w, x: [left at 1 person, 2, 3], y, at, from: -1|1, dark}], icon: {dir, n, at, person, x, y, size}, lines, rewind: {at, dur, to}}
+scenes.trio = {
+  build(s, root) {
+    s.world = el('div', 'inset:0;overflow:hidden', root);
+    s.farEl = el('img', `left:-60px;top:-120px;width:2200px`, s.world, s.far);
+    el('div', 'inset:0;background:linear-gradient(to bottom, rgba(24,40,84,.34), rgba(24,40,84,0) 38%)', s.world);
+    s.nearEl = s.near ? el('img', `left:-60px;bottom:-440px;width:2500px`, s.world, s.near) : null;
+    s.dust = makeDust(s.world);
+    s.order = s.people.map((p, i) => i).sort((a, b) => (s.people[a].z ?? 0) - (s.people[b].z ?? 0));
+    s.els = []; s.order.forEach((i) => { const p = s.people[i], box = el('div', `left:0;top:0;width:${p.w}px;transform-origin:50% 100%`, s.world);
+      el('img', 'position:relative;display:block;width:100%', box, p.img); box.firstChild.style.filter = `drop-shadow(0 18px 30px rgba(20,14,20,.4)) ${p.grade ?? ''}`; s.els[i] = box; });
+    if (s.icon) { s.iconEl = el('div', `left:0;top:0;width:${s.icon.size}px;height:${s.icon.size}px;filter:drop-shadow(0 10px 18px rgba(20,10,30,.45))`, s.els[s.icon.person]);
+      s.frames = [...Array(s.icon.n)].map((_, i) => el('img', 'left:0;top:0;width:100%;height:100%;visibility:hidden', s.iconEl, `${s.icon.dir}/${String(i).padStart(3, '0')}.png`)); }
+    s.lineEls = s.lines.map((l) => makeLine(l, s.world));
+  },
+  async seek(s, t0) {
+    let t = t0, fast = 0;
+    if (s.rewind && t0 > s.rewind.at) { const k = clamp((t0 - s.rewind.at) / s.rewind.dur); t = lerp(s.rewind.at, s.rewind.to, inOut(k)); fast = Math.sin(Math.PI * k); }
+    const P = s.people, shift = (a) => inOut(ramp(t, a - 0.1, 0.5));
+    const n = 1 + P.slice(1).reduce((v, p) => v + shift(p.at), 0);
+    const at = (arr) => { const i = Math.min(2, Math.floor(n) - 1), j = Math.min(2, i + 1); return lerp(arr[i], arr[j], n - 1 - i); };
+    const push = 1 + 0.012 * t;
+    s.farEl.style.transform = `translate(${(-(n - 1) * 14).toFixed(2)}px,0) scale(${push.toFixed(4)})`;
+    if (s.nearEl) s.nearEl.style.transform = `translate(${(-(n - 1) * 30).toFixed(2)}px,0) scale(${(1 + 0.018 * t).toFixed(4)})`;
+    drawDust(s.dust, t);
+    const speaking = P.reduce((v, p, i) => (t >= p.at - 0.1 ? i : v), 0);
+    P.forEach((p, i) => {
+      const k = i === 0 ? 1 : spring(ramp(t, p.at - 0.16, 0.75)), talk = i === speaking ? inOut(ramp(t, p.at - 0.1, 0.3)) : 1 - inOut(ramp(t, P[speaking].at - 0.1, 0.3));
+      const x = at(p.x) + (1 - k) * p.from * 620, y = p.y + (1 - k) * 560, rot = (1 - k) * p.from * 9 + Math.sin(t * 1.1 + i * 2) * 0.35;
+      s.els[i].style.transform = `translate(${x.toFixed(2)}px,${y.toFixed(2)}px) rotate(${rot.toFixed(3)}deg) scale(${((p.s ? at(p.s) : 1) * (1 + 0.035 * talk + 0.006 * t)).toFixed(4)})`;
+      s.els[i].style.filter = `brightness(${(0.84 + 0.16 * talk).toFixed(3)})`;
+      s.els[i].style.visibility = i && k <= 0 ? 'hidden' : 'visible';
+    });
+    if (s.icon) { const k = spring(ramp(t, s.icon.at, 0.7)), q = s.icon, a = (((t - q.at) * 0.8 + 2 * (1 - Math.exp(-(t - q.at) * 2))) % 1 + 1) % 1, f = Math.floor(a * q.n) % q.n;
+      s.frames.forEach((e, i) => (e.style.visibility = i === f && k > 0 ? 'visible' : 'hidden'));
+      s.iconEl.style.transform = `translate(${q.x - q.size / 2}px,${q.y - q.size + (1 - k) * -90}px) scale(${Math.max(0.001, k).toFixed(3)})`; s.iconEl.style.transformOrigin = '50% 100%'; }
+    s.lines.forEach((l, i) => drawLine(s.lineEls[i], l, t));
+    // The record pulled back: a sideways smear and a jitter.
+    if (fast > 0.02) { document.getElementById('smearBlur').setAttribute('stdDeviation', `${(fast * 34).toFixed(1)} 0`); s.world.style.filter = 'url(#smear)'; s.world.style.transform = `translateX(${(Math.sin(t0 * 80) * 12 * fast).toFixed(1)}px) scale(1.05)`; }
+    else { s.world.style.filter = 'none'; s.world.style.transform = 'none'; }
+  },
+};
+
+// ---------- Scene: painting. A camera moves over one big painting, which can turn into a second from the same spot. ----------
+// spec: {type: "painting", shots: [{img, at}], cam: [{t, x, y, z}], lines}: x, y = the point in the middle (0 to 1), z = zoom
+scenes.painting = {
+  build(s, root) {
+    s.world = el('div', `left:0;top:0;width:${W}px;transform-origin:0 0`, root);
+    s.imgs = s.shots.map((h) => el('img', 'left:0;top:0;width:100%', s.world, h.img));
+    el('div', 'inset:0;background:linear-gradient(to bottom, rgba(16,20,44,.5), rgba(16,20,44,0) 42%)', root);
+    s.dust = makeDust(root, 30); s.lineEls = s.lines.map((l) => makeLine(l, root));
+  },
+  async seek(s, t) {
+    const C = s.cam; let i = 0; while (i < C.length - 2 && t >= C[i + 1].t) i++;
+    const a = C[i], b = C[i + 1], k = (b.ease === 'out' ? (v) => 1 - Math.pow(1 - v, 3) : b.ease === 'line' ? (v) => v : inOut)(clamp((t - a.t) / (b.t - a.t)));
+    const z = a.z * Math.pow(b.z / a.z, k), x = lerp(a.x, b.x, k), y = lerp(a.y, b.y, k), ih = W * (2456 / 4400);
+    const tx = clamp(W / 2 - x * W * z, W - W * z, 0), ty = clamp(H / 2 - y * ih * z, H - ih * z, 0);
+    s.world.style.transform = `translate(${tx.toFixed(2)}px,${ty.toFixed(2)}px) scale(${z.toFixed(5)})`;
+    s.shots.forEach((h, j) => { s.imgs[j].style.opacity = j ? inOut(ramp(t, h.at, h.dur ?? 0.6)).toFixed(3) : 1; });
+    drawDust(s.dust, t); s.lines.forEach((l, j) => drawLine(s.lineEls[j], l, t));
+  },
+};
+
+// ---------- Scene: film. A real-looking clip with big type standing inside it: people pass in front of the words. ----------
+// spec: {type: "film", dir, fps, n, offset, words: [{text, at, out, x, y, size, anchor: "l|c|r", base: [[t, y], ...], scale: [[t, s], ...], weight, front}]}
+// dir holds f/NNNN.jpg (frames) and cut/NNNN.png (people only, from ./matte). y is the bottom of the letters.
+const track = (keys, t) => { let i = 0; while (i < keys.length - 2 && t >= keys[i + 1][0]) i++; const [a, b] = [keys[i], keys[i + 1] ?? keys[i]];
+  const k = b[0] > a[0] ? clamp((t - a[0]) / (b[0] - a[0])) : 0; return lerp(a[1], b[1], k * k * (3 - 2 * k)); };
+scenes.film = {
+  build(s, root) {
+    s.bg = el('img', 'left:0;top:0;width:100%;height:100%', root); if (s.shade) el('div', `inset:0;background:${s.shade}`, root); s.back = el('div', 'inset:0', root);
+    s.people = el('img', `left:0;top:0;width:100%;height:100%;clip-path:${s.clip ?? 'none'}`, root); s.front = el('div', 'inset:0', root);
+    s.els = s.words.map((w) => { const d = el('div', `white-space:nowrap;color:#fff;line-height:.8;font-weight:${w.weight ?? 600};letter-spacing:-.045em;font-size:${w.size}px`, w.front ? s.front : s.back); // parts: [[word, at], ...] = one line whose words come on one by one, on the voice.
+      // typed: [[character, at], ...] = types itself with a caret ("\n" starts a new line).
+      if (w.typed) { d.style.whiteSpace = 'pre'; d.style.lineHeight = w.leading ?? 1; d.typed = document.createElement('span'); d.caret = document.createElement('span');
+        d.caret.style.cssText = 'display:inline-block;width:.055em;height:.8em;margin-left:.06em;background:#fff;vertical-align:-.08em'; d.append(d.typed, d.caret); return d; }
+      if (w.parts) d.parts = w.parts.map(([x, at], j) => { const e = document.createElement('span'); e.textContent = x; e.at = at; e.style.cssText = `display:inline-block;margin-left:${j ? 0.24 : 0}em`; d.append(e); return e; });
+      else d.textContent = w.text; return d; });
+  },
+  async seek(s, t) {
+    const lt = t - s.start + (s.offset ?? 0), f = String(clamp(Math.floor(lt * s.fps + 1e-4) + 1, 1, s.n)).padStart(4, '0');
+    if (s.now !== f) { s.now = f; s.bg.src = `${s.dir}/f/${f}.jpg`; s.people.src = `${s.dir}/cut/${f}.png`; await Promise.all([s.bg.decode(), s.people.decode()]); }
+    s.words.forEach((w, i) => {
+      const k = 1 - Math.pow(1 - ramp(t, w.at - 0.05, w.dur ?? 0.22), 3), gone = inOut(ramp(t, w.out ?? 1e9, 0.16)), a = k * (1 - gone), sc = w.scale ? track(w.scale, t) : 1;
+      if (w.typed) { const on = w.typed.filter((c) => t >= c[1]), last = on.length ? on[on.length - 1][1] : 0, text = on.map((c) => c[0]).join('');
+        s.els[i].typed.textContent = text; s.els[i].caret.style.opacity = t - last < 0.35 || Math.floor((t - last) / 0.45) % 2 ? 1 : 0; }
+      if (w.parts) s.els[i].parts.forEach((e) => { const q = 1 - Math.pow(1 - ramp(t, e.at - 0.05, 0.22), 3); e.style.opacity = q.toFixed(3); e.style.transform = `translateY(${((1 - q) * 0.3).toFixed(3)}em)`; e.style.filter = q < 0.999 ? `blur(${((1 - q) * 8).toFixed(1)}px)` : 'none'; });
+      const y = w.base ? track(w.base, t) : w.y, ax = { l: 0, c: -50, r: -100 }[w.anchor ?? 'c'], d = s.els[i];
+      d.style.left = `${w.x}px`; d.style.top = `${y.toFixed(1)}px`; d.style.transformOrigin = `${-ax}% 100%`;
+      d.style.transform = `translate(${ax}%,${w.typed ? 0 : -100}%) translateY(${((1 - k) * (w.rise ?? 0.3)).toFixed(3)}em) scale(${sc.toFixed(4)})`;
+      d.style.opacity = a.toFixed(3); d.style.filter = a < 0.999 ? `blur(${((1 - a) * 10).toFixed(1)}px)` : 'none';
+    });
+  },
+};
+
+// ---------- Scene: fight. Three film shots argue over one word: "app!" never leaves; the words before it get shoved and squashed. ----------
+// spec: {type: "fight", start, end, shots: [{dir, fps, offset, n, at, shade, clip}], typed: [{text, y, size, t0, t1}], no: [t, t], mid: [{at, words: [[w, at]]}], pulse: [t],
+//        whip: t (shot 0 is shoved off by shot 1), dive: {t, from: [x, y], to: [x, y]} (into a round thing in shot 1, out of one in shot 2)}
+const bez = (x1, y1, x2, y2) => (p) => { if (p <= 0) return 0; if (p >= 1) return 1; let a = 0, b = 1, u = p; for (let i = 0; i < 24; i++) { const x = 3 * u * (1 - u) ** 2 * x1 + 3 * u * u * (1 - u) * x2 + u ** 3; x < p ? (a = u) : (b = u); u = (a + b) / 2; } return 3 * u * (1 - u) ** 2 * y1 + 3 * u * u * (1 - u) * y2 + u ** 3; };
+const HIT = bez(0.5, 0, 0.9, 0.6), OPEN = bez(0.16, 0.9, 0.25, 1), WHIP = bez(0.6, 0.02, 0.12, 1), INTO = bez(0.75, 0, 0.9, 0.5), OUTOF = bez(0.08, 0.75, 0.2, 1);
+// A heavy thing landing: squashes at the hit, recovers once, done in about 0.3 s.
+const dent = (t, at, amt) => { const d = t - at; return d < 0 || d > 0.4 ? 0 : amt * Math.exp(-11 * d) * Math.cos(22 * d); };
+scenes.fight = {
+  build(s, root) {
+    const full = 'left:0;top:0;width:1920px;height:1080px';
+    s.back = el('div', full, root); s.layer = el('div', full, root); s.fore = el('div', full, root);
+    for (const h of s.shots) { h.b = el('div', full, s.back); h.bg = el('img', full, h.b); if (h.shade) el('div', `${full};background:${h.shade}`, h.b); h.f = el('div', full, s.fore); h.cut = el('img', `${full};clip-path:${h.clip ?? 'none'}`, h.f); }
+    const T = (text, size, y) => { const d = el('div', `left:104px;top:${y}px;white-space:pre;color:#fff;line-height:1;font-weight:500;letter-spacing:-.045em;font-size:${size}px;transform-origin:0 84%`, s.layer); if (text != null) d.textContent = text; return d; };
+    const top = (size, base) => base - size * 0.84; s.top = top;
+    s.lines = s.typed.map((l) => { const d = T(null, l.size, top(l.size, l.y)); l.a = document.createElement('span'); l.c = document.createElement('span');
+      l.c.style.cssText = 'display:inline-block;width:.05em;height:.8em;margin-left:.07em;background:#fff;vertical-align:-.08em'; d.append(l.a, l.c); return d; });
+    s.nos = s.no.map(() => T('No,', 330, 0)); s.mids = s.mid.map((m) => { const d = T(null, 150, top(150, 622)); m.sp = m.words.map(([w], j) => { const e = document.createElement('span'); e.textContent = (j ? ' ' : '') + w; d.append(e); return e; }); return d; });
+  },
+  async seek(s, t) {
+    const [A, B, C] = s.shots, w = WHIP(ramp(t, s.whip - 0.14, 0.4)), D = s.dive, i = INTO(ramp(t, D.t - 0.3, 0.3)), o = OUTOF(ramp(t, D.t, 0.42));
+    const live = [w < 1, w > 0 && t < D.t, t >= D.t], waits = [];
+    s.shots.forEach((h, k) => { h.b.style.display = h.f.style.display = live[k] ? 'block' : 'none'; if (!live[k]) return;
+      const f = String(clamp(Math.floor((t - h.at + (h.offset ?? 0)) * h.fps + 1e-4) + 1, 1, h.n)).padStart(4, '0');
+      if (h.now !== f) { h.now = f; h.bg.src = `${h.dir}/f/${f}.jpg`; h.cut.src = `${h.dir}/cut/${f}.png`; waits.push(h.bg.decode(), h.cut.decode()); } });
+    const put = (h, tr) => { h.b.style.transform = h.f.style.transform = tr; h.b.style.transformOrigin = h.f.style.transformOrigin = '0 0'; };
+    const zoom = ([x, y], z, k) => `translate(${clamp(lerp(x, W / 2, k) - x * z, W - W * z, 0).toFixed(1)}px,${clamp(lerp(y, H / 2, k) - y * z, H - H * z, 0).toFixed(1)}px) scale(${z.toFixed(4)})`; // never past the picture's edge
+    put(A, `translateX(${(w * W).toFixed(1)}px)`);
+    put(B, i > 0 ? zoom(D.from, Math.pow(D.zoom, i), Math.min(1, i * 2.2)) : `translateX(${((w - 1) * W).toFixed(1)}px)`);
+    put(C, zoom(D.to, Math.pow(D.zoom, 1 - o), Math.min(1, (1 - o) * 1.4)));
+    // The whip smears sideways while it's fast.
+    const v = (WHIP(ramp(t + 0.01, s.whip - 0.14, 0.4)) - WHIP(ramp(t - 0.01, s.whip - 0.14, 0.4))) * 9, sm = v > 0.05 ? 'url(#smear)' : 'none';
+    if (v > 0.05) document.getElementById('smearBlur').setAttribute('stdDeviation', `${(v * 46).toFixed(1)} 0`);
+    s.back.style.filter = s.fore.style.filter = sm;
+    s.layer.style.zIndex = (w > 0 && w < 0.985) || i > 0 && t < D.t || (t >= D.t && o < 0.985) ? 2 : 0; // words on top while the world moves
+
+    // Typing. The last line is "app!" and stays to the end.
+    const n1 = s.no[0], n2 = s.no[1]; let active = 0; s.typed.forEach((l, k) => { if (t >= l.t0) active = k; });
+    s.typed.forEach((l, k) => { const n = t < l.t0 ? 0 : Math.min(l.text.length, 1 + Math.floor(((t - l.t0) / Math.max(0.01, l.t1 - l.t0)) * (l.text.length - 0.01))), idle = t - l.t1;
+      l.a.textContent = l.text.slice(0, n); l.c.style.display = k === active && t < n1 && (idle < 0.3 || Math.floor(idle / 0.4) % 2 === 0) ? 'inline-block' : 'none';
+      const d = s.lines[k];
+      if (k < s.typed.length - 1) { // Shoved off to the right by the first "No,", spinning, the lowest line first.
+        const q = Math.max(0, t - n1 - (s.typed.length - 2 - k) * 0.018), out = q * (3900 + k * 500);
+        d.style.transform = `translate(${out.toFixed(1)}px,${(-q * (500 - k * 330) + 2600 * q * q).toFixed(1)}px) rotate(${(q * (k % 2 ? 110 : -75)).toFixed(2)}deg)`; d.style.visibility = out > 2400 ? 'hidden' : 'visible';
+      } else { const sq = dent(t, n1 + 0.02, 0.07) + dent(t, n2, 0.26), pop = s.pulse.reduce((a, b) => a + (t >= b ? 0.07 * Math.exp(-9 * (t - b)) * Math.min(1, (t - b) / 0.035) : 0), 0);
+        d.style.transform = `translateX(${(dent(t, n1, 1) * 46).toFixed(1)}px) scale(${(1 + sq * 0.3 + pop).toFixed(4)},${(1 - sq + pop).toFixed(4)})`; }
+    });
+    // "No," number one flies in from the left and stops dead on top of "app!"; number two drops and flattens it.
+    const gap = s.mid.map((m) => OPEN(ramp(t, m.at - 0.05, 0.26))), base = (k) => lerp(618, 462, gap[k]);
+    const flat = HIT(ramp(t, n2 - 0.035, 0.05)), x1 = lerp(-1150, 0, HIT(ramp(t, n1 - 0.11, 0.11)));
+    s.nos[0].style.top = `${s.top(330, lerp(base(0), 640, flat))}px`; s.nos[0].style.visibility = t > n1 - 0.11 && flat < 1 ? 'visible' : 'hidden';
+    s.nos[0].style.transform = `translateX(${(x1 + dent(t, n1, 1) * 46).toFixed(1)}px) skewX(${(t < n1 ? 12 : dent(t, n1, 1) * -9).toFixed(2)}deg) scale(${(1 + flat * 0.25).toFixed(3)},${(1 - flat * 0.95).toFixed(3)})`;
+    const y2 = lerp(-760, 0, HIT(ramp(t, n2 - 0.15, 0.15))), q2 = dent(t, n2, 0.2);
+    s.nos[1].style.top = `${s.top(330, base(1))}px`; s.nos[1].style.visibility = t > n2 - 0.15 ? 'visible' : 'hidden';
+    s.nos[1].style.transform = `translateY(${(y2 + q2 * 190).toFixed(1)}px) scale(${(1 + q2 * 0.35).toFixed(3)},${(1 - q2).toFixed(3)})`;
+    // The middle words prise the gap open, one word at a time on the voice.
+    s.mid.forEach((m, k) => { const d = s.mids[k], f = k === 0 ? flat : 0; d.style.visibility = t >= m.at && f < 1 ? 'visible' : 'hidden';
+      d.style.transform = `translateY(${(f * 40).toFixed(1)}px) scale(${(1 + f * 0.2).toFixed(3)},${Math.max(0.02, (0.35 + 0.65 * gap[k]) * (1 - f)).toFixed(3)})`; m.sp.forEach((e, j) => (e.style.opacity = t >= m.words[j][1] ? 1 : 0)); });
+    await Promise.all(waits);
+  },
+};
+
+// The push (Mel 12-08: "the speed between scenes could be increase with like a push in animation"): the camera always moves forward.
+// It lands in a shot still rushing, creeps, then speeds up into the next cut. h.push = {from, in, inDur, creep, out, outDur, at: [x, y] (stays put while we push), to: [x, y] (what we dive into)}
+const pushZ = (u, t, a, b) => { const land = (u.in ?? 1.12) * Math.pow((u.from ?? 1) / (u.in ?? 1.12), 1 - OUTOF(ramp(t, a, u.inDur ?? 0.34))), k = u.out ? INTO(ramp(t, b - (u.outDur ?? 0.2), u.outDur ?? 0.2)) : 0;
+  return { z: land * (1 + (u.creep ?? 0.03) * (t - a)) * Math.pow(u.out ?? 1, k), k, fast: Math.max(k, t - a < 0.3 && u.in !== 1 ? (1 - OUTOF(ramp(t, a, u.inDur ?? 0.34))) * 0.5 : 0) }; };
+const pushT = (u, q) => { const [x0, y0] = u.at ?? [W / 2, H / 2], [x1, y1] = u.to ?? u.at ?? [W / 2, H / 2], m = Math.min(1, q.k * 2), x = lerp(x0, x1, m), y = lerp(y0, y1, m), cx = lerp(x, W / 2, q.k), cy = lerp(y, H / 2, q.k);
+  return `translate(${clamp(cx - x * q.z, W - W * q.z, 0).toFixed(1)}px,${clamp(cy - y * q.z, H - H * q.z, 0).toFixed(1)}px) scale(${q.z.toFixed(4)})`; };
+
+// ---------- Scene: argue. The small version of "fight" (Mel 12-08: "texts are too big", "no commas"): one calm line, 68 px. ----------
+// "app" never moves. Everything in front of it gets knocked away, dropped on and swapped. Same shots, whip and dive as "fight".
+scenes.argue = {
+  build(s, root) {
+    root.style.background = '#0b0a09'; const full = 'left:0;top:0;width:1920px;height:1080px'; s.back = el('div', full, root);
+    for (const h of s.shots) { h.b = el('div', full, s.back); h.bg = el('img', full, h.b); }
+    el('div', `${full};background:radial-gradient(ellipse 620px 190px at ${s.x - 90}px ${s.y - 22}px, rgba(6,6,6,.62), rgba(6,6,6,.34) 55%, rgba(6,6,6,0))`, root);
+    s.T = (text) => { const d = el('div', `left:0;top:${s.y - s.size * 0.84}px;white-space:pre;color:#fff;line-height:1;font-weight:500;letter-spacing:-.025em;font-size:${s.size}px;transform-origin:50% 84%;text-shadow:0 1px 14px rgba(0,0,0,.35)`, root); d.textContent = text; return d; };
+    s.open = s.opening.map((w) => s.T(w.text)); s.caret = s.T(''); Object.assign(s.caret.style, { width: '4px', height: `${s.size * 0.86}px`, background: '#fff' });
+    s.app = s.T('app'); s.nos = s.no.map(() => s.T('No')); s.mids = s.mid.map((m) => m.words.map(([w]) => s.T(w)));
+  },
+  async seek(s, t) {
+    const waits = [], ends = s.shots.map((h, k) => s.shots[k + 1]?.at ?? s.end); let blur = 0;
+    s.shots.forEach((h, k) => { const on = t >= h.at && t < ends[k]; h.b.style.display = on ? 'block' : 'none'; if (!on) return;
+      const f = String(clamp(Math.floor((t - h.at + (h.offset ?? 0)) * h.fps + 1e-4) + 1, 1, h.n)).padStart(4, '0'); if (h.now !== f) { h.now = f; h.bg.src = `${h.dir}/f/${f}.jpg`; waits.push(h.bg.decode()); }
+      const q = pushZ(h.push, t, h.at, ends[k]); h.b.style.transformOrigin = '0 0'; h.b.style.transform = pushT(h.push, q); blur = q.fast; });
+    s.back.style.filter = blur > 0.04 ? `blur(${(blur * 9).toFixed(1)}px)` : 'none';
+    if (!s.w) { s.w = (d) => (d._w ??= d.offsetWidth); s.sp = s.size * 0.235; }
+    const X = s.x, at = (d, x, y = 0, r = 0, sx = 1, sy = 1) => (d.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) rotate(${r.toFixed(2)}deg) scale(${sx.toFixed(3)},${sy.toFixed(3)})`), show = (d, on) => (d.style.visibility = on ? 'visible' : 'hidden');
+    // The opening line types itself up to "app", then gets knocked along by "No": near words go first and furthest.
+    const n1 = s.no[0], n2 = s.no[1], bump = dent(t, n1, 1) * 9, push = dent(t, n2, 1) * 8; let x = X, cx = 0; const pos = [];
+    for (let k = s.open.length - 1; k >= 0; k--) { x -= s.sp + s.w(s.open[k]); pos[k] = x; }
+    cx = pos[0]; const typed = (l, d, px) => { const n = t < l.t0 ? 0 : Math.min(l.text.length, 1 + Math.floor(((t - l.t0) / Math.max(0.01, l.t1 - l.t0)) * (l.text.length - 0.01))); d.style.clipPath = n >= l.text.length ? 'none' : `inset(-20% ${(100 - (n / l.text.length) * 100).toFixed(1)}% -20% 0)`; show(d, n > 0); if (n) cx = px + (s.w(d) * n) / l.text.length + 5; };
+    s.opening.forEach((l, k) => { typed(l, s.open[k], pos[k]); const q = Math.max(0, t - n1 - k * 0.014), side = [-1, 1, -0.6, 0.8][k % 4]; at(s.open[k], pos[k] + q * (300 + k * 420), (side < 0 ? -1500 - k * 160 : 1100) * q + 5200 * q * q, q * side * 260); if (q > 0.6) show(s.open[k], false); });
+    typed(s.last, s.app, X); at(s.app, X + bump, push, 0); at(s.caret, cx, 2); show(s.caret, t < n1 - 0.1 && (t - s.last.t1 < 0.3 || Math.floor((t - s.last.t1) / 0.36) % 2 === 0));
+    // The words in between prise the line open, and "No" slides left to make room.
+    s.mid.forEach((m, k) => { const ws = s.mids[k], wide = ws.map((d) => s.w(d) + s.sp); let room = 0; const g = m.words.map(([, a]) => OPEN(ramp(t, a - 0.06, 0.22))); ws.forEach((d, j) => (room += wide[j] * g[j]));
+      let px = X - room; const squash = k === 0 ? HIT(ramp(t, n2 - 0.03, 0.05)) : 0;
+      ws.forEach((d, j) => { show(d, t >= m.words[j][1] && squash < 1); at(d, px, squash * 6, 0, 1, Math.max(0.02, (0.2 + 0.8 * g[j]) * (1 - squash))); px += wide[j] * g[j]; });
+      const no = s.nos[k], home = X - room - s.sp - s.w(no);
+      if (k === 0) { const inn = HIT(ramp(t, n1 - 0.12, 0.12)), q = Math.max(0, t - n2); show(no, t > n1 - 0.12 && q < 0.6); at(no, lerp(-260, home, inn) + bump - q * 900, 2300 * q * q - q * 420, -q * 260); }
+      else { const q = HIT(ramp(t, n2 - 0.16, 0.16)), d = dent(t, n2, 0.3); show(no, t > n2 - 0.16); at(no, home, lerp(-900, 0, q), 0, 1 + d * 0.5, 1 - d); } });
+    await Promise.all(waits);
+  },
+};
+
+// ---------- Scene: stamp. Plain stage, one small line. A purple square hops along leaving a word at every landing, then sits on the last one. ----------
+// spec: {type: "stamp", words: [[word, at], ...], reveal: t, bg, ink, purple, accent}
+scenes.stamp = {
+  build(s, root) { root.style.background = s.bg; s.d = s.words.map(([w]) => { const d = el('div', `white-space:pre;color:${s.ink};font-size:68px;line-height:1;font-weight:500;letter-spacing:-.025em`, root); d.textContent = w; return d; }); s.d.at(-1).style.color = s.accent;
+    s.sq = el('div', `left:0;top:0;width:92px;height:92px;border-radius:23px;background:${s.purple}`, root); s.sq.innerHTML = '<svg viewBox="-50 -50 100 100" style="position:absolute;inset:0"><path d="M0-27Q4-4 27 0Q4 4 0 27Q-4 4-27 0Q-4-4 0-27Z" fill="#fff"/></svg>'; },
+  async seek(s, t) {
+    if (!s.px) { const sp = 16, w = s.d.map((d) => d.offsetWidth), tot = w.reduce((a, b) => a + b + sp, -sp); let x = (W - tot) / 2; s.px = w.map((v) => { const q = x; x += v + sp; return q; }); s.ww = w; }
+    const n = s.words.length, Y = H / 2, L = s.words.map((w) => w[1]), tt = t - s.start;
+    const stop = (k) => (k < 0 ? -160 : k < n - 1 ? s.px[k] + s.ww[k] / 2 : s.px[k] + s.ww[k] / 2);
+    let k = -1; while (k < n - 1 && tt >= L[k + 1]) k++;
+    const t0 = k < 0 ? 0 : L[k], t1 = k < n - 1 ? L[k + 1] : 1e9, gap = Math.min(t1 - t0, 0.3), h = k < n - 1 ? ramp(tt, t1 - gap, gap) : 0, hit = k >= 0 ? dent(tt, L[k], 0.34) : 0;
+    let x = lerp(stop(k), stop(Math.min(n - 1, k + 1)), h * h * (3 - 2 * h)), y = -4 * (60 + gap * 420) * h * (1 - h), rot = h * 90, sx = 1 + hit * 0.6, sy = 1 - hit;
+    const sit = k < n - 1 && k >= 0 ? -78 : 0, next = k + 1 < n - 1 ? -78 : 0; y += lerp(sit, next, h); // it bounces on top of the words, then sits down where the last one should be
+    // At the reveal it tips over and falls off.
+    const q = Math.max(0, tt - s.reveal); if (q > 0) { x += q * 330; y += -q * 620 + 2900 * q * q; rot = q * 320; }
+    s.d.forEach((d, j) => { d.style.visibility = j < n - 1 ? (tt >= L[j] ? 'visible' : 'hidden') : q > 0.02 ? 'visible' : 'hidden'; d.style.left = `${s.px[j]}px`; d.style.top = `${Y - 34 + (j === k && j < n - 1 ? hit * 16 : 0)}px`; });
+    s.sq.style.transformOrigin = '50% 100%'; s.sq.style.transform = `translate(${(x - 46).toFixed(1)}px,${(Y - 46 + y).toFixed(1)}px) scale(${sx.toFixed(3)},${sy.toFixed(3)})`; s.sq.firstChild.style.transform = 'none';
+    if (rot) { s.sq.style.transformOrigin = '50% 50%'; s.sq.style.transform += ` rotate(${rot.toFixed(1)}deg)`; }
+  },
+};
+
+// ---------- Scene: slop. A film shot where everyone but her has an AI sparkle spinning over their head (tracks from ./heads, linked by tracks.py). ----------
+// spec: {type: "slop", dir, fps, n, gem: {dir, n}, tracks: [{f0, p: [[x, y, w], ...]}], parts: [[word, at]], size, y, out}
+scenes.slop = {
+  build(s, root) {
+    const full = 'left:0;top:0;width:1920px;height:1080px'; root.style.background = '#0b0a09'; s.cam = el('div', full, root); s.cam.style.transformOrigin = '0 0'; s.bg = el('img', full, s.cam);
+    s.g = el('div', `${full};filter:drop-shadow(0 0 9px rgba(190,140,255,.75))`, s.cam); s.gems = s.tracks.map(() => { const i = el('img', 'left:0;top:0;width:100px;transform-origin:50% 100%', s.g); return i; });
+    s.src = [...Array(s.gem.n)].map((_, i) => `${s.gem.dir}/${String(i).padStart(3, '0')}.png`); s.keep = s.src.map((u) => { const i = new Image(); i.src = u; return i; });
+    s.dim = el('div', `${full};background:radial-gradient(ellipse 760px 210px at 960px ${s.y - 22}px, rgba(6,6,6,.6), rgba(6,6,6,.34) 55%, rgba(6,6,6,0))`, root);
+    s.line = el('div', `left:0;width:1920px;text-align:center;top:${s.y - s.size * 0.84}px;color:#fff;line-height:1;font-weight:500;letter-spacing:-.025em;font-size:${s.size}px;text-shadow:0 1px 14px rgba(0,0,0,.4)`, root);
+    s.sp = s.parts.map(([w], j) => { const e = document.createElement('span'); e.textContent = (j ? ' ' : '') + w; s.line.append(e); return e; });
+  },
+  async seek(s, t) {
+    const t0 = s.start - (s.offset ?? 0), lt = (t - t0) * s.fps, f = clamp(Math.floor(lt + 1e-4), 0, s.n - 1), waits = [];
+    if (s.push) { const q = pushZ(s.push, t, s.start, s.end); s.cam.style.transform = pushT(s.push, q); s.cam.style.filter = q.fast > 0.04 ? `blur(${(q.fast * 8).toFixed(1)}px)` : 'none'; if (s.flash) { s.fl ??= el('div', `inset:0;z-index:9;background:${s.flash}`, s.line.parentNode); s.fl.style.opacity = ramp(t, s.end - 0.09, 0.075).toFixed(2); } }
+    if (s.now !== f) { s.now = f; s.bg.src = `${s.dir}/f/${String(f + 1).padStart(4, '0')}.jpg`; waits.push(s.bg.decode(), ...s.keep.map((i) => i.decode())); }
+    s.tracks.forEach((k, i) => { const e = s.gems[i], r = f - k.f0, on = r >= 0 && r < k.p.length; e.style.display = on ? 'block' : 'none'; if (!on) return;
+      const [x, y, w] = k.p[r], pop = k.f0 < 2 ? 1 : OPEN(clamp((r + 1) / 6)), end = k.f0 + k.p.length >= s.n - 1 ? 1 : clamp((k.p.length - r) / 4), z = clamp(w * 0.8, 36, 250), bob = Math.sin(t * 2.6 + i * 1.7) * z * 0.05;
+      // drop: every sparkle falls, still lit, and goes dull when it lands, to the ground beside its person's feet, a hair apart.
+      const dq = s.drop ? Math.max(0, t - t0 - s.drop - (i % 5) * 0.012) : 0, fall = Math.min(w * 3.1, 2.2 * H * dq * dq * (0.6 + w / 160)); e.style.filter = dq > 0 ? `brightness(${(fall >= w * 3.1 ? 0.6 : 1.25).toFixed(2)}) saturate(.8)` : 'none';
+      const n = Math.floor((((t * 0.55 + i * 0.37) % 1) + 1) % 1 * s.gem.n); if (e.n !== n) { e.n = n; e.src = s.src[n]; waits.push(e.decode()); }
+      e.style.transform = `translate(${(x - 50).toFixed(1)}px,${(y - 100 - z * 0.06 + bob + fall).toFixed(1)}px) rotate(${(dq * (i % 2 ? 260 : -220)).toFixed(1)}deg) scale(${((z / 100) * pop * end).toFixed(4)})`; e.style.zIndex = Math.round(y + w); });
+    s.sp.forEach((e, j) => (e.style.opacity = t >= s.parts[j][1] ? 1 : 0)); s.dim.style.opacity = clamp((t - s.parts[0][1] + 0.15) / 0.2).toFixed(2);
+    await Promise.all(waits);
+  },
+};
+
+// A small line whose words cut on with the voice, centred. {parts: [[word, at], ...], out, y, color}
+function voiceLine(l, root) { const d = el('div', `left:0;width:1920px;text-align:center;top:${(l.y ?? 800) - 57}px;color:${l.color ?? '#111'};font-size:68px;line-height:1;font-weight:500;letter-spacing:-.025em;z-index:${l.z ?? 5}`, root);
+  d.sp = l.parts.map(([w], j) => { const e = document.createElement('span'); e.textContent = (j ? ' ' : '') + w; d.append(e); return e; }); d.draw = (t) => { d.style.display = t >= l.parts[0][1] && t < (l.out ?? 1e9) ? 'block' : 'none'; d.sp.forEach((e, j) => (e.style.opacity = t >= l.parts[j][1] ? 1 : 0)); }; return d; }
+
+// ---------- Scene: power. The purple AI square comes back, the App Shells shell locks round its sparkle, it charges, and real Inspiration cards burst out. ----------
+// spec: {type: "power", icon, cards: [{img, w, h}], bg, purple, plug, charge, burst, lines}
+scenes.power = {
+  build(s, root) { root.style.background = s.bg; root.style.overflow = 'hidden';
+    s.lay = el('div', 'inset:0', root); let r = 11; const rnd = () => (r = (r * 16807) % 2147483647) / 2147483647;
+    s.k = s.cards.map((c, i) => { const e = el('img', `left:960px;top:${s.cy}px;width:${c.w}px;height:${c.h}px;margin:${-c.h / 2}px 0 0 ${-c.w / 2}px;border-radius:14px;box-shadow:0 12px 34px rgba(0,0,0,.16)`, s.lay, c.img), a = i * 2.39996 + rnd() * 0.5; return { e, a, q: (i / s.cards.length) * 0.5 + rnd() * 0.05, rad: 0.5 + rnd() * 0.9, rot: (rnd() - 0.5) * 50, sp: 0.85 + rnd() * 0.4 }; });
+    s.sq = el('div', `left:960px;top:${s.cy}px;width:190px;height:190px;margin:-95px 0 0 -95px;border-radius:44px;background:${s.purple};overflow:hidden`, root);
+    s.face = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => el('img', 'left:0;top:0;width:190px;height:190px;object-fit:cover;visibility:hidden', s.sq, s.cards[i * 3].img));
+    s.sq.insertAdjacentHTML('beforeend', '<svg class="abs" viewBox="-95 -95 190 190" style="inset:0;width:190px;height:190px"><path d="M0-40Q6-6 40 0Q6 6 0 40Q-6 6-40 0Q-6-6 0-40Z" fill="#fff"/></svg>'); s.star = s.sq.lastChild;
+    // The App Shells icon: black tile, and its white shell as a separate piece that leaves it and locks on.
+    s.tile = el('div', `left:960px;top:${s.cy}px;width:190px;height:190px;margin:-95px 0 0 -95px;border-radius:42px;background:#000`, root);
+    s.ring = el('div', `left:960px;top:${s.cy}px;width:62px;height:89px;margin:-50px 0 0 -36px;border:9.6px solid #fff;border-radius:24px;box-sizing:content-box`, root);
+    // At the end the shell opens up and the next shot is inside it.
+    s.port = el('img', 'left:0;top:0;width:1920px;height:1080px;z-index:300', root, s.next); s.ring.style.zIndex = 301;
+    s.glow = el('div', `inset:0;z-index:199;background:radial-gradient(ellipse 620px 120px at 960px 778px, ${s.bg} 30%, ${s.bg}00 100%)`, root); s.L = s.lines.map((l) => voiceLine(l, root)); },
+  async seek(s, t0) { const t = t0 - s.start, p = s.plug, b = s.burst;
+    // The square drops back in from the top and lands; the tile slides in beside it.
+    const fall = HIT(ramp(t, 0.02, 0.2)), land = dent(t, 0.22, 0.26), sx = 130, tin = OPEN(ramp(t, 0.1, 0.34)), go = HIT(ramp(t, p - 0.16, 0.16)), join = OPEN(ramp(t, p + 0.02, 0.26));
+    const ch = ramp(t, s.charge, b - s.charge), shake = ch > 0 && t < b ? ch * ch * 9 : 0, dx = Math.sin(t * 190) * shake, dy = Math.cos(t * 233) * shake, hit = dent(t, p, 0.16);
+    const boom = t >= b ? 1 + 0.55 * Math.exp(-7 * (t - b)) : 1 - 0.14 * ch * ch, cx = lerp(sx, 0, join), end = INTO(ramp(t, s.end - s.start - 0.3, 0.3));
+    s.sq.style.transform = `translate(${(cx + dx + hit * 60).toFixed(1)}px,${(lerp(-760, 0, fall) + land * 40 + dy).toFixed(1)}px) scale(${((1 + land * 0.5 + hit * -0.5) * boom).toFixed(4)},${((1 - land) * boom).toFixed(4)})`;
+    s.tile.style.transform = `translate(${lerp(lerp(-1200, -sx - 20, tin), -sx - 20, go).toFixed(1)}px,0) scale(${(1 - OPEN(ramp(t, p + 0.02, 0.2))).toFixed(4)})`;
+    // The shell jumps off the tile and snaps round the sparkle on "plugs".
+    const rx = t < p ? lerp(lerp(-1200, -sx - 20, tin), sx, go) : cx + dx + hit * 60, rs = lerp(1, 1.36, go) * (t >= p ? boom : 1) * (1 + hit * 0.8) * (1 + end * 30);
+    const pw = 31 * rs, ph = 44.5 * rs, pr = 15 * rs; s.port.style.visibility = end > 0 ? 'visible' : 'hidden'; s.port.style.clipPath = `inset(${Math.max(0, s.cy - ph).toFixed(1)}px ${Math.max(0, 960 - pw).toFixed(1)}px ${Math.max(0, 1080 - s.cy - ph).toFixed(1)}px ${Math.max(0, 960 - pw).toFixed(1)}px round ${(pw > 1000 ? 0 : pr).toFixed(1)}px)`; s.glow.style.opacity = ramp(t, b + 0.12, 0.15).toFixed(2);
+    s.ring.style.transform = `translate(${rx.toFixed(1)}px,${((t < p ? -Math.sin(Math.PI * go) * 70 : dy)).toFixed(1)}px) scale(${rs.toFixed(4)})`;
+    s.star.style.transform = `scale(${(0.82 + (t > p ? -0.12 : 0)).toFixed(2)}) rotate(${(ch * ch * 360).toFixed(1)}deg)`;
+    // From the burst on, the square shows real pictures instead of purple.
+    const on = t >= b || (ch > 0.55 && Math.floor(t * 24) % 4 === 0), n = Math.floor(t * 12) % 8; s.face.forEach((f, i) => (f.style.visibility = on && i === n ? 'visible' : 'hidden')); s.star.style.visibility = t >= b ? 'hidden' : 'visible';
+    for (const k of s.k) { const u = (t - b - k.q * 0.75) * k.sp, v = u <= 0 ? 0 : u / 0.72, e = v * v * 0.75 + v * 0.35, on = v > 0 && v < 1.35; k.e.style.visibility = on ? 'visible' : 'hidden'; if (!on) continue;
+      k.e.style.transform = `translate(${(Math.cos(k.a) * e * 1250 * k.rad).toFixed(1)}px,${(Math.sin(k.a) * e * 800 * k.rad).toFixed(1)}px) rotate(${(k.rot * v).toFixed(1)}deg) scale(${(0.12 + e * 1.15).toFixed(3)})`; k.e.style.zIndex = Math.round(v * 100); }
+    s.L.forEach((d) => d.draw(t)); },
+};
+
+// ---------- Scene: wall. A film shot pushes into something white and lands on the real Inspiration wall, flown over in 3D, stopping on a card per word. ----------
+// spec: {type: "wall", film: {dir, fps, n, push, until, line}, cards: [{img, x, y, w, h}], keys: [{t, x, y, z, tilt, ease, dur}], lines}
+scenes.wall = {
+  build(s, root) { root.style.background = '#fff'; root.style.overflow = 'hidden'; s.per = el('div', 'inset:0;perspective:1500px;overflow:hidden;background:#fff', root);
+    s.pl = el('div', 'left:0;top:0;width:1600px;height:8000px;transform-origin:0 0;transform-style:preserve-3d', s.per); s.cards.forEach((c) => el('img', `left:${c.x}px;top:${c.y}px;width:${c.w}px;height:${c.h}px;border-radius:12px`, s.pl, c.img));
+    // panel: the app's real side panel, lying on the same surface; clicking swaps its picture.
+    if (s.panel) { const d = el('div', 'left:-232px;top:2880px;width:372px;height:576px;border-radius:20px;overflow:hidden;background:#f5f5f5;box-shadow:0 24px 70px rgba(40,30,20,.2)', s.pl); s.pa = s.panel.img.map((u) => el('img', 'left:0;top:0;width:372px', d, u)); s.cur = ui.arrow(root, 128); }
+    s.fade = el('div', 'left:0;right:0;bottom:0;height:300px;background:linear-gradient(to top,#fff 34%,rgba(255,255,255,.86) 58%,rgba(255,255,255,0))', root); s.L = s.lines.map((l) => voiceLine({ y: 990, ...l }, root));
+    if (!s.film) return;
+    s.fb = el('div', 'inset:0;background:#0b0a09;overflow:hidden', root); s.bg = el('img', 'left:0;top:0;width:1920px;height:1080px;transform-origin:0 0', s.fb); s.white = el('div', 'inset:0;background:#fff', s.fb);
+    const F = s.film; el('div', `inset:0;background:radial-gradient(ellipse 760px 200px at 960px 950px,rgba(6,6,6,.6),rgba(6,6,6,.34) 55%,rgba(6,6,6,0))`, s.fb); s.fl = voiceLine({ y: 972, color: '#fff', ...F.line }, root); },
+  async seek(s, t0) { const t = t0 - s.start, F = s.film, on = !!F && t < F.until, waits = []; if (F) s.fb.style.display = on ? 'block' : 'none'; s.per.style.display = on ? 'none' : 'block';
+    if (on) { const f = String(clamp(Math.floor(t * F.fps + 1e-4) + 1, 1, F.n)).padStart(4, '0'); if (s.now !== f) { s.now = f; s.bg.src = `${F.dir}/f/${f}.jpg`; waits.push(s.bg.decode()); }
+      const q = pushZ(F.push, t, 0, F.until); s.bg.style.transform = pushT(F.push, q); s.bg.style.filter = q.fast > 0.04 ? `blur(${(q.fast * 8).toFixed(1)}px)` : 'none'; s.white.style.opacity = ramp(t, F.until - 0.07, 0.06).toFixed(2); }
+    else { const K = s.keys; let i = 0; while (i < K.length - 1 && t >= K[i + 1].t - (K[i + 1].dur ?? 0.24)) i++; const b = K[i], a = K[Math.max(0, i - 1)], k = i ? (b.ease === 'glide' ? OUTOF : WHIP)(ramp(t, b.t - (b.dur ?? 0.24), b.dur ?? 0.24)) : 1;
+      const creep = 1 + (b.creep ?? 0.05) * Math.max(0, t - b.t), x = lerp(a.x, b.x, k), y = lerp(a.y, b.y, k), z = a.z * Math.pow(b.z / a.z, k) * creep, tilt = lerp(a.tilt ?? 0, b.tilt ?? 0, k);
+      s.per.style.perspectiveOrigin = '50% 42%'; s.pl.style.transform = `translate3d(${lerp(a.cx ?? 960, b.cx ?? 960, k).toFixed(1)}px,${lerp(a.cy ?? 450, b.cy ?? 450, k).toFixed(1)}px,0) rotateX(${tilt.toFixed(2)}deg) rotateZ(${((tilt / 50) * -9).toFixed(2)}deg) scale(${z.toFixed(4)}) translate(${(-x).toFixed(1)}px,${(-y).toFixed(1)}px)`; }
+    if (F) s.fl.draw(on ? t : -1); if (F && s.fl.style.display === 'block' && !on) s.fl.style.display = 'none'; s.L.forEach((d) => d.draw(t));
+    if (s.panel) { s.fade.style.opacity = ramp(t, s.lines[0].parts[0][1] - 0.25, 0.25).toFixed(2); s.pa[0].parentNode.style.visibility = t < s.lines[1].parts[0][1] ? 'visible' : 'hidden'; const c = s.panel.click, [x, y] = ui.path([[0, 2050, 1120], [c, 1030, 520, Math.min(0.4, c)]], t, 0.4); s.pa[1].style.visibility = t >= c ? 'inherit' : 'hidden'; s.cur.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) scale(${pressed(t, c).toFixed(3)})`; s.cur.style.visibility = t < s.panel.leave ? 'visible' : 'hidden'; }
+    await Promise.all(waits); },
+};
+
+// ---------- UI that acts on the scene (Mel 12-08): a cursor, selection box, pills, chat and search bars ----------
+const ui = {
+  arrow: (root, s = 64) => { const d = el('div', 'left:0;top:0;z-index:950;filter:drop-shadow(0 6px 10px rgba(0,0,0,.35))', root); d.innerHTML = `<svg width="${s}" height="${s}" viewBox="0 0 26 26" style="display:block"><path d="M4 2 L4 21 L9 16.5 L12.5 24 L16 22.5 L12.6 15.2 L19 15.2 Z" fill="#111" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/></svg>`; d.style.transformOrigin = '15% 8%'; return d; },
+  up: (s) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></svg>`,
+  sel: (root, x, y, w, h, r = 18) => { const d = el('div', `left:${x}px;top:${y}px;width:${w}px;height:${h}px;z-index:930`, root); d.innerHTML = `<div class="abs" style="inset:0;border:3px dashed #fff;border-radius:${r}px"></div>` + [[0, 0], [1, 0], [0, 1], [1, 1]].map(([a, b]) => `<div class="abs" style="left:${a * w - 8}px;top:${b * h - 8}px;width:16px;height:16px;border-radius:9px;background:#fff;box-shadow:0 2px 6px rgba(0,0,0,.3)"></div>`).join(''); return d; },
+  typed: (text, words, t) => { let o = ''; for (const [w, a, b] of words) { if (t < a) break; const n = Math.min(w.length, 1 + Math.floor(((t - a) / Math.max(0.01, b - a)) * (w.length - 0.01))); o += (o ? ' ' : '') + w.slice(0, n); } return o; },
+  // Glides between stops: [[t, x, y], ...]; a stop is reached at its t, the move before it takes dur.
+  path: (K, t, dur = 0.34) => { let i = 0; while (i < K.length - 1 && t >= K[i + 1][0] - (K[i + 1][3] ?? dur)) i++; if (!i) return [K[0][1], K[0][2]]; const k = WHIP(ramp(t, K[i][0] - (K[i][3] ?? dur), K[i][3] ?? dur)); return [lerp(K[i - 1][1], K[i][1], k), lerp(K[i - 1][2], K[i][2], k) - Math.sin(Math.PI * k) * 26]; },
+};
+const pressed = (t, at) => (t >= at - 0.04 && t < at + 0.16 ? 1 - 0.14 * Math.sin(Math.PI * ramp(t, at - 0.04, 0.2)) : 1);
+
+// ---------- Scene: chat. "Plugs into your AI": 3D AI logos spin over a chat box, the cursor drags App Shells in, types, sends, and we dive into the send button. ----------
+scenes.chat = {
+  build(s, root) { root.style.background = '#f1eee8'; s.cam = el('div', 'left:0;top:0;width:1920px;height:1080px;transform-origin:0 0', root); const c = s.cam;
+    s.ai = ['claude', 'chatgpt', 'cursor', 'gemini'].map((n, i) => { const d = el('div', `left:${960 + (i - 1.5) * 232 - 125}px;top:72px;width:250px;height:250px;filter:drop-shadow(0 22px 26px rgba(60,40,20,.2))`, c); d.f = [...Array(48)].map((_, k) => el('img', 'left:0;top:0;width:250px;visibility:hidden', d, `${s.ai3d}/${n}/${String(k).padStart(3, '0')}.png`)); return d; });
+    s.bar = el('div', 'left:250px;top:350px;width:1420px;height:250px;border-radius:125px;background:#fff;box-shadow:0 40px 110px rgba(60,40,20,.16);transform-origin:50% 50%', c);
+    s.slot = el('div', 'left:76px;top:44px;width:162px;height:162px;border-radius:42px;border:4px dashed #cfc8bd', s.bar); s.tx = el('div', 'left:284px;top:76px;font-size:92px;line-height:1;font-weight:500;letter-spacing:-.035em;color:#111;white-space:pre', s.bar);
+    s.go = el('div', 'left:1226px;top:51px;width:148px;height:148px;border-radius:99px;background:#111;display:grid;place-items:center', s.bar); s.go.innerHTML = ui.up(66); s.shell = el('img', 'left:0;top:0;width:162px;height:162px;border-radius:36px;z-index:40', c, s.icon); s.cur = ui.arrow(c, 112); s.L = s.lines.map((l) => voiceLine(l, root)); },
+  async seek(s, t0) { const t = t0 - s.start, d = s.drop, q = pushZ(s.push, t, 0, s.end - s.start); s.cam.style.transform = pushT(s.push, q); s.cam.style.filter = q.fast > 0.04 ? `blur(${(q.fast * 6).toFixed(1)}px)` : 'none';
+    s.ai.forEach((e, i) => { const inn = OPEN(ramp(t, 0.02 + i * 0.045, 0.3)), sp = OUTOF(ramp(t, 0.02 + i * 0.045, 0.75)) + WHIP(ramp(t, d + 0.02 + i * 0.07, 0.6)), k = ((Math.round((sp + 0.96) * 48) % 48) + 48) % 48; if (e.k !== k) { if (e.k != null) e.f[e.k].style.visibility = 'hidden'; e.f[k].style.visibility = 'visible'; e.k = k; } e.style.transform = `translateY(${((1 - inn) * -420 + dent(t, d + 0.02 + i * 0.03, 1) * -26).toFixed(1)}px)`; });
+    const [cx, cy] = ui.path([[0, -120, 1180], [d, 452, 526, 0.62], [s.send, 1556, 486, 0.5]], t, 0.6), held = t < d, b = dent(t, d, 0.05), sx = held ? cx - 452 + 326 : 326, sy = held ? cy - 526 + 394 : 394;
+    s.cur.style.transform = `translate(${cx.toFixed(1)}px,${cy.toFixed(1)}px) scale(${(pressed(t, d) * pressed(t, s.send)).toFixed(3)})`; s.shell.style.transform = `translate(${sx.toFixed(1)}px,${(sy + (held ? 0 : b * 60)).toFixed(1)}px) rotate(${(held ? -9 : 0).toFixed(1)}deg) scale(${(held ? 1.12 : 1 + dent(t, d, 0.14)).toFixed(3)})`; s.shell.style.boxShadow = held ? '0 46px 70px rgba(30,15,0,.38)' : 'none';
+    s.slot.style.visibility = held ? 'visible' : 'hidden'; s.bar.style.transform = `scale(${(1 + b * 0.5).toFixed(4)},${(1 - b).toFixed(4)})`; s.tx.textContent = ui.typed('', s.typing, t) + (t < s.send && Math.floor(t * 4) % 2 === 0 ? '|' : ''); s.go.style.transform = `scale(${pressed(t, s.send).toFixed(3)})`; s.L.forEach((e) => e.draw(t)); },
+};
+
+// ---------- Scene: suit. "Superpowers": the street freezes, the cursor selects a purple suit and clicks through outfits from your taste. ----------
+scenes.suit = {
+  build(s, root) { root.style.background = '#0b0a09'; s.cam = el('div', 'left:0;top:0;width:1920px;height:1080px;transform-origin:0 0', root); s.bg = el('img', 'left:0;top:0;width:1920px;height:1080px', s.cam); s.o = s.outfits.map((u) => el('img', 'left:0;top:0;width:1920px;height:1080px;visibility:hidden', s.cam, u));
+    el('div', 'inset:0;background:linear-gradient(to top,rgba(5,4,6,.66),rgba(5,4,6,0) 46%)', root); s.sel = ui.sel(s.cam, 46, 96, 668, 944, 30); s.sel.style.transformOrigin = '50% 50%';
+    s.pill = el('div', 'left:742px;top:178px;height:84px;border-radius:50px;background:#fff;color:#111;padding:0 22px 0 32px;display:flex;align-items:center;gap:20px;font-size:40px;font-weight:500;letter-spacing:-.02em;white-space:nowrap;z-index:940;box-shadow:0 14px 44px rgba(0,0,0,.35);transform-origin:0 50%', root); s.pill.innerHTML = `Change the suit <span style="display:flex;gap:12px">${s.outfits.map((u, i) => `<i style="width:54px;height:54px;border-radius:15px;background:url('${u}') ${[[-128, -560], [-40, -560], [-60, -620], [-60, -560]][i].map((v) => v * 0.36 + 'px').join(' ')}/691px"></i>`).join('')}</span>`; s.sw = [...s.pill.querySelectorAll('i')];
+    s.bar = el('div', 'left:560px;top:760px;width:800px;height:112px;border-radius:60px;background:#fff;display:flex;align-items:center;gap:22px;padding:0 20px;z-index:940;box-shadow:0 30px 80px rgba(0,0,0,.5);font-size:46px;font-weight:500;letter-spacing:-.02em;color:#111', root); s.bar.innerHTML = `<img src="${s.icon}" style="width:74px;border-radius:17px"><span style="flex:1">Use my taste</span><i style="width:74px;height:74px;border-radius:50px;background:#111;display:grid;place-items:center">${ui.up(34)}</i>`;
+    s.cur = ui.arrow(root, 78); s.L = s.lines.map((l) => voiceLine({ y: 980, color: '#fff', ...l }, root)); },
+  async seek(s, t0) { const t = t0 - s.start, waits = [], f = String(clamp(s.from + Math.floor(Math.min(t, s.freeze) * 24 + 1e-4), s.from, 24)).padStart(4, '0'); if (s.now !== f) { s.now = f; s.bg.src = `${s.dir}/f/${f}.jpg`; waits.push(s.bg.decode()); }
+    const q = pushZ(s.push, t, 0, s.end - s.start); s.cam.style.transform = pushT(s.push, q); s.cam.style.filter = q.fast > 0.04 ? `blur(${(q.fast * 7).toFixed(1)}px)` : 'none'; let n = 0; s.clicks.forEach((c, i) => { if (t >= c) n = i + 1; }); s.o.forEach((e, i) => (e.style.visibility = n === i && i ? 'visible' : 'hidden'));
+    const z = s.clicks.reduce((a, c) => a + dent(t, c, 0.03), 0), on = OPEN(ramp(t, s.freeze - 0.06, 0.2)), out = q.k > 0 ? 0 : 1; s.sel.style.opacity = t > s.freeze - 0.06 ? out : 0; s.sel.style.transform = `scale(${(lerp(1.16, 1, on) + z).toFixed(4)})`; s.pill.style.visibility = t > s.freeze + 0.02 && out ? 'visible' : 'hidden'; s.pill.style.transform = `scale(${lerp(0.4, 1, OPEN(ramp(t, s.freeze + 0.02, 0.18))).toFixed(3)})`; s.bar.style.visibility = out ? 'visible' : 'hidden';
+    s.sw.forEach((e, i) => (e.style.boxShadow = i === n ? '0 0 0 4px #111' : 'none')); if (!s.sx) s.sx = s.sw.map((e) => { const p = s.pill.getBoundingClientRect(), r = e.getBoundingClientRect(), k = p.width / s.pill.offsetWidth; return 742 + (r.left - p.left) / k + 24; });
+    const [x, y] = ui.path([[0, 1330, 830], [s.freeze, 560, 420, 0.4], ...s.clicks.map((c, i) => [c, s.sx[i + 1], 226, i ? 0.16 : 0.15])], t); s.cur.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) scale(${s.clicks.reduce((a, c) => a * pressed(t, c), pressed(t, s.freeze)).toFixed(3)})`; s.cur.style.visibility = out ? 'visible' : 'hidden'; s.L.forEach((e) => e.draw(q.k > 0 ? -1 : t)); await Promise.all(waits); },
+};
+
+// ---------- Scene: search. Sad and empty: she types into a search bar, 0 results. "Right here": colour spreads from the bar, every empty frame fills with a real pick, and she's happy. ----------
+scenes.search = {
+  build(s, root) { root.style.background = '#0b0a09'; const F = 'left:0;top:0;width:1920px;height:1080px'; s.cam = el('div', `${F};transform-origin:0 0`, root);
+    const layer = (clip) => { const l = el('div', F, s.cam); l.bg = el('img', F, l); l.box = el('div', F, l); l.cut = el('img', F, l); l.clip = clip; return l; }; s.A = layer(s.sad); s.B = layer(s.happy); s.A.bg.style.filter = 'saturate(.42) brightness(.8)'; s.A.cut.style.filter = 'saturate(.5) brightness(.86)';
+    const blank = (r, [x, y, w, h], c) => { const d = el('div', `left:${x}px;top:${y}px;width:${w}px;height:${h}px;border-radius:13px;border:2px dashed rgba(255,255,255,${c ? 0.6 : 0.42});background:${c ? 'rgba(120,80,50,.35)' : 'rgba(58,52,47,.93)'};display:grid;place-items:center`, r); d.innerHTML = '<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,.4)" stroke-width="1.6"><path d="M12 5v14M5 12h14"/></svg>'; return d; };
+    // The old posters are wiped off the wall as the empty frames come on (clean wall taken from the happy shot).
+    s.wipe = [[350, 0, 240, 292], [524, 182, 160, 216], [1186, 74, 192, 262]].map(([x, y, w, h]) => el('img', `left:0;top:0;width:1920px;height:1080px;clip-path:inset(${y}px ${1920 - x - w}px ${1080 - y - h}px ${x}px);filter:saturate(.34) brightness(.5)`, s.A.box, `${s.happy}/f/0001.jpg`));
+    s.ea = s.slots.map((q) => blank(s.A.box, q)); s.eb = s.slots.map((q) => blank(s.B.box, q, 1)); s.pics = s.slots.map(([x, y, w, h], i) => el('img', `left:${x}px;top:${y}px;width:${w}px;height:${h}px;border-radius:13px;object-fit:cover;box-shadow:0 8px 22px rgba(60,20,0,.4);filter:brightness(${lerp(0.82, 1.04, x / 1500).toFixed(2)}) saturate(1.08)`, s.B.box, s.cards[i]));
+    const [x, y, w, h] = s.slots[s.pick]; s.sel = ui.sel(s.cam, x - 9, y - 9, w + 18, h + 18); s.bar = el('div', 'left:500px;top:52px;width:900px;height:104px;border-radius:60px;z-index:940;background:#fff;display:flex;align-items:center;gap:22px;padding:0 34px;font-size:46px;font-weight:500;letter-spacing:-.025em;color:#111;box-shadow:0 24px 70px rgba(0,0,0,.45);white-space:pre', root);
+    s.bar.innerHTML = `<svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="#8b8680" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></svg><img src="${s.icon}" style="width:60px;border-radius:14px;margin-left:-8px"><span></span><i style="display:block;width:3px;height:50px;background:#111;margin-left:-14px"></i>`; [s.mag, s.ic, s.tx, s.ct] = s.bar.children;
+    s.none = el('div', 'left:1150px;top:176px;height:58px;border-radius:40px;background:#fff;color:#8b8680;padding:0 26px;display:flex;align-items:center;font-size:30px;font-weight:500;z-index:940;box-shadow:0 10px 34px rgba(0,0,0,.3)', root); s.none.textContent = '0 results'; s.cur = ui.arrow(root, 64); },
+  async seek(s, t0) { const t = t0 - s.start, T = s.turn, waits = [], on = t >= T, end = s.end - s.start, put = (l, f) => { if (l.now === f) return; l.now = f; l.bg.src = `${l.clip}/f/${f}.jpg`; l.cut.src = `${l.clip}/cut/${f}.png`; waits.push(l.bg.decode(), l.cut.decode()); };
+    const fr = (u, n, o = 0) => String(clamp(Math.floor((u + o) * 24 + 1e-4) + 1, 1, n)).padStart(4, '0'); if (t < T + 0.5) put(s.A, fr(t, s.sadN)); put(s.B, fr(Math.max(0, t - T), s.happyN, s.happyFrom ?? 0));
+    s.wipe.forEach((e) => (e.style.opacity = ramp(t, 0.16, 0.16).toFixed(2))); const q = pushZ(s.push, t, 0, end); s.cam.style.transform = pushT(s.push, q); s.cam.style.filter = q.fast > 0.04 ? `blur(${(q.fast * 7).toFixed(1)}px)` : 'none'; const R = OPEN(ramp(t, T, 0.5)) * 2100; s.B.style.display = on ? 'block' : 'none'; s.B.style.clipPath = R > 2090 ? 'none' : `circle(${R.toFixed(1)}px at 950px 104px)`; s.A.style.display = R > 2090 ? 'none' : 'block';
+    s.slots.forEach(([x, y, w, h], i) => { const d = Math.hypot(x + w / 2 - 950, y + h / 2 - 104), k = OPEN(ramp(t, 0.1 + ((i * 7) % 11) * 0.028, 0.2)); s.ea[i].style.transform = `scale(${k.toFixed(3)})`; const a = T + 0.05 + d / 2700 + ((i * 5) % 7) * 0.016, p = ramp(t, a, 0.24), g = p <= 0 ? 0 : 1 + Math.sin(p * Math.PI) * 0.1 - (1 - OPEN(p)) * 0.75; s.pics[i].style.transform = `scale(${g.toFixed(3)})`; s.eb[i].style.visibility = p >= 0.6 ? 'hidden' : 'visible'; });
+    s.mag.style.display = on ? 'none' : 'block'; s.ic.style.display = on ? 'block' : 'none'; s.tx.textContent = on ? 'Right here'.slice(0, Math.ceil(ramp(t, T, 0.3) * 10)) : ui.typed('', s.typing, t); s.ct.style.opacity = on ? 0 : t < s.typing.at(-1)[2] + 0.1 || Math.floor(t * 3) % 2 ? 1 : 0; s.bar.style.transform = `scale(${(1 + dent(t, T, 0.07)).toFixed(4)})`; s.none.style.visibility = t >= s.none0 && !on ? 'visible' : 'hidden'; s.none.style.transform = `scale(${lerp(0.5, 1, OPEN(ramp(t, s.none0, 0.16))).toFixed(3)})`; const out = q.k > 0; s.bar.style.visibility = out ? 'hidden' : 'visible';
+    const [px, py, pw, ph] = s.slots[s.pick]; s.sel.style.opacity = t >= s.click && !out ? 1 : 0; s.sel.style.transform = `scale(${lerp(1.2, 1, OPEN(ramp(t, s.click, 0.16))).toFixed(3)})`; const [x, y] = ui.path([[0, 2000, 900], [s.click, px * q.z - (q.z - 1) * 700 + pw * 0.62, py + ph * 0.66, 0.5]], t, 0.5); s.cur.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) scale(${pressed(t, s.click).toFixed(3)})`; s.cur.style.visibility = on && !out ? 'visible' : 'hidden'; await Promise.all(waits); },
+};
+
+// ---------- Scene: vibe. She keeps describing it; every reply is the same purple app. ----------
+// spec: {type: "vibe", dir, fps, n, offset, msgs: [{me, at, type}|{ai: 1, at}], last: [word, t0, t1], push, lines}
+scenes.vibe = {
+  build(s, root) { root.style.background = '#0b0a09'; s.cam = el('div', 'left:0;top:0;width:1920px;height:1080px;transform-origin:0 0', root); s.bg = el('img', 'left:0;top:0;width:1920px;height:1080px;filter:saturate(.8) brightness(.86)', s.cam); el('div', 'inset:0;background:linear-gradient(to right,rgba(3,6,7,.72),rgba(3,6,7,.5) 34%,rgba(3,6,7,0) 52%)', s.cam);
+    const star = '<i style="width:80px;height:80px;border-radius:20px;background:#6a3a8e;display:grid;place-items:center"><svg width="58" height="58" viewBox="-50 -50 100 100"><path d="M0-40Q6-6 40 0Q6 6 0 40Q-6 6-40 0Q-6-6 0-40Z" fill="#fff"/></svg></i>'; let y = 64;
+    s.m = s.msgs.map((m) => { const d = el('div', m.ai ? `left:96px;top:${y}px;height:112px;border-radius:30px 30px 30px 10px;background:#f1eee8;padding:0 28px 0 16px;display:flex;align-items:center;gap:18px;font-size:34px;font-weight:500;color:#111;letter-spacing:-.015em;white-space:nowrap;transform-origin:0 100%` : `right:1220px;top:${y}px;height:76px;border-radius:38px 38px 10px 38px;background:#2f7cf6;color:#fff;padding:0 30px;display:flex;align-items:center;font-size:38px;font-weight:500;letter-spacing:-.015em;white-space:nowrap;transform-origin:100% 100%`, s.cam); d.innerHTML = m.ai ? star + 'Your app is ready!' : m.me; y += m.ai ? 134 : 92; return d; });
+    s.bar = el('div', `left:96px;top:${y + 16}px;width:604px;height:92px;border-radius:50px;background:#fff;display:flex;align-items:center;padding:0 34px;font-size:40px;font-weight:500;letter-spacing:-.02em;color:#111;box-shadow:0 20px 60px rgba(0,0,0,.4);white-space:pre`, s.cam); s.L = s.lines.map((l) => voiceLine({ y: 972, color: '#fff', ...l }, root)); },
+  async seek(s, t0) { const t = t0 - s.start, waits = [], f = String(clamp(Math.floor((t + (s.offset ?? 0)) * s.fps + 1e-4) + 1, 1, s.n)).padStart(4, '0'); if (s.now !== f) { s.now = f; s.bg.src = `${s.dir}/f/${f}.jpg`; waits.push(s.bg.decode()); }
+    const q = pushZ(s.push, t, 0, s.end - s.start); s.cam.style.transform = pushT(s.push, q); s.cam.style.filter = q.fast > 0.04 ? `blur(${(q.fast * 7).toFixed(1)}px)` : 'none'; s.msgs.forEach((m, i) => { const k = OPEN(ramp(t, m.at, 0.18)); s.m[i].style.visibility = t >= m.at ? 'visible' : 'hidden'; s.m[i].style.transform = `scale(${(lerp(0.5, 1, k) + (m.ai ? dent(t, m.at + 0.06, 0.05) : 0)).toFixed(3)})`; });
+    const [w, a, b] = s.last; s.bar.textContent = (t < a ? '' : w.slice(0, 1 + Math.floor(ramp(t, a, b - a) * (w.length - 0.01)))) + (Math.floor(t * 4) % 2 ? '' : '|'); s.L.forEach((d) => d.draw(q.k > 0 ? -1 : t)); await Promise.all(waits); },
+};
+
+// ---------- Scene: keep. The cursor saves things out of her kitchen; the saves stay on screen and run down lines into their colours in the real Style guide. ----------
+// spec: {type: "keep", dir, from, freeze, items: [{box: [x,y,w,h], crop: [x,y,w,h], a: [x,y,r], b: [x,y,r], at, dot: [x,y], color, lift}], turn, guide: [[img, y, h]], bg, lines}
+scenes.keep = {
+  build(s, root) { root.style.background = s.bg; const F = 'left:0;top:0;width:1920px;height:1080px'; s.per = el('div', `${F};perspective:1700px;perspective-origin:40% 30%;overflow:hidden`, root); s.pl = el('div', 'left:0;top:0;width:860px;height:1650px;transform-origin:0 0', s.per); s.guide.forEach(([u, y, h]) => el('img', `left:0;top:${y}px;width:860px;height:${h}px;border-radius:26px;box-shadow:0 18px 50px rgba(60,40,20,.14);background:#fff`, s.pl, u)); s.dots = s.items.map((i) => el('i', `left:${i.dot[0] - 2}px;top:${250 + i.dot[1] - 2}px;width:4px;height:4px`, s.pl));
+    s.cv = el('canvas', F, root); s.cv.width = 1920; s.cv.height = 1080; s.veil = el('div', `inset:0;background:linear-gradient(to top,${s.bg} 9%,${s.bg}e6 12%,${s.bg}00 19%)`, root);
+    s.k = el('div', `${F};transform-origin:0 0`, root); s.im = el('img', F, s.k); el('div', 'inset:0;background:linear-gradient(to top,rgba(5,5,5,.6),rgba(5,5,5,0) 30%)', s.k); const still = `${s.dir}/f/${String(s.freeze).padStart(4, '0')}.jpg`;
+    s.items.forEach((i) => { const [x, y, w, h] = i.box; i.s = ui.sel(s.k, x, y, w, h, 20); i.h = el('div', `left:${x + w > 1880 ? x - 26 : x + w - 30}px;top:${y - 24 < 8 ? y + 14 : y - 24}px;width:60px;height:60px;border-radius:40px;background:#fff;display:grid;place-items:center;z-index:945;box-shadow:0 6px 20px rgba(0,0,0,.35)`, s.k); i.h.innerHTML = '<svg width="32" height="32" viewBox="0 0 24 24" fill="#e8552d"><path d="M12 21C5 15.500 2.500 12 2.500 8.300A5 5 0 0 1 12 6a5 5 0 0 1 9.500 2.300C21.500 12 19 15.500 12 21Z"/></svg>';
+      const [cx, cy, cw] = i.crop, k = 236 / cw; i.e = el('div', `left:0;top:0;width:236px;height:212px;border-radius:24px;background:url("${still}") ${-cx * k}px ${-cy * k}px/${1920 * k}px auto;box-shadow:0 18px 44px rgba(30,20,10,.35),0 0 0 6px #fff;z-index:20;transform-origin:50% 50%`, root); i.f = el('div', 'inset:0;border-radius:24px', i.e); });
+    s.pill = el('div', 'left:0;top:0;height:78px;border-radius:50px;background:#fff;color:#111;padding:0 30px;display:flex;align-items:center;font-size:40px;font-weight:500;letter-spacing:-.02em;z-index:946;box-shadow:0 12px 40px rgba(0,0,0,.35)', root); s.pill.textContent = 'Save'; s.cur = ui.arrow(root, 90); s.L = s.lines.map((l) => voiceLine(l, root)); },
+  async seek(s, t0) { const t = t0 - s.start, T = s.turn, waits = [], f = String(Math.min(s.freeze, s.from + Math.floor(t * 24 + 1e-4))).padStart(4, '0'); if (s.now !== f) { s.now = f; s.im.src = `${s.dir}/f/${f}.jpg`; waits.push(s.im.decode()); }
+    // The kitchen: lands, freezes, then rushes away past us, leaving only the saves.
+    const q = pushZ({ from: 1, in: 1, creep: 0, out: 7, outDur: 0.26, at: [960, 540], to: [240, 640] }, t, 0, T); s.k.style.transform = pushT({ at: [960, 540], to: [240, 640] }, q); s.k.style.opacity = t < T - 0.1 ? 1 : (1 - ramp(t, T - 0.1, 0.1)).toFixed(2); s.k.style.visibility = t < T ? 'visible' : 'hidden'; s.k.style.filter = q.k > 0.05 ? `blur(${(q.k * 8).toFixed(1)}px)` : 'none';
+    const stops = [[0, 1120, 1180]]; s.items.forEach((i, n) => { const [x, y, w, h] = i.box, on = t >= i.at - 0.05 && q.k === 0; stops.push([i.at, x + w * 0.52, Math.min(y + h * 0.56, 900), n ? 0.17 : 0.28]); i.s.style.opacity = on ? 1 : 0; i.s.style.transform = `scale(${(lerp(1.18, 1, OPEN(ramp(t, i.at - 0.05, 0.14)))).toFixed(3)})`; i.h.style.visibility = t >= i.at + 0.03 && q.k === 0 ? 'visible' : 'hidden'; i.h.style.transform = `scale(${(OPEN(ramp(t, i.at + 0.03, 0.14)) + dent(t, i.at + 0.1, 0.2)).toFixed(3)})`;
+      const out = OPEN(ramp(t, i.at + 0.04, 0.3)), go = WHIP(ramp(t, T - 0.12 + n * 0.02, 0.42)), x0 = x + w / 2 - 118, y0 = y + h / 2 - 106, px = lerp(lerp(x0, i.a[0], out), i.b[0], go), py = lerp(lerp(y0, i.a[1], out), i.b[1], go) - Math.sin(Math.PI * out) * 90 * (1 - go), r = lerp(lerp(0, i.a[2], out), i.b[2], go), z = lerp(0.6, 1, out); i.e.style.visibility = t >= i.at + 0.04 ? 'visible' : 'hidden'; i.e.style.transform = `translate(${px.toFixed(1)}px,${py.toFixed(1)}px) rotate(${r.toFixed(2)}deg) scale(${z.toFixed(3)})`; i.e.style.filter = `brightness(${i.lift ?? 1})`; });
+    const [cx, cy] = ui.path(stops, t, 0.17), show = q.k === 0; s.cur.style.visibility = s.pill.style.visibility = show ? 'visible' : 'hidden'; s.cur.style.transform = `translate(${cx.toFixed(1)}px,${cy.toFixed(1)}px) scale(${s.items.reduce((a, i) => a * pressed(t, i.at), 1).toFixed(3)})`; s.pill.style.transform = `translate(${(cx - 106).toFixed(1)}px,${(cy - 58).toFixed(1)}px)`;
+    // The real Style guide swings in on the slant, then each line draws from its save to its colour.
+    const fin = [760, -150, 1.42], g = OPEN(ramp(t, T - 0.08, 0.42)), place = (k) => `translate3d(${lerp(1500, fin[0], k).toFixed(1)}px,${lerp(500, fin[1], k).toFixed(1)}px,0) rotateX(32deg) rotateZ(${lerp(-16, -6, k).toFixed(2)}deg) scale(${fin[2]})`; if (!s.D) { s.pl.style.transform = place(1); s.D = s.dots.map((d) => { const b = d.getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; }); } s.pl.style.transform = place(g); s.per.style.visibility = t >= T - 0.02 ? 'visible' : 'hidden';
+    const c = s.cv.getContext('2d'); c.clearRect(0, 0, 1920, 1080); s.items.forEach((i, n) => { const k = WHIP(ramp(t, T + 0.3 + n * 0.13, 0.36)); if (k <= 0) return; const a = [i.b[0] + 240, i.b[1] + 106], e = s.D[n], P = [a, [a[0] + 260, a[1]], [e[0] - 300, e[1] + 10], e]; c.beginPath(); for (let j = 0; j <= 70; j++) { const u = (j / 70) * k, v = 1 - u, pt = [0, 1].map((d) => v * v * v * P[0][d] + 3 * v * v * u * P[1][d] + 3 * v * u * u * P[2][d] + u * u * u * P[3][d]); j ? c.lineTo(...pt) : c.moveTo(...pt); if (j === 70) i.tip = pt; } c.lineWidth = 8; c.lineCap = 'round'; c.strokeStyle = i.color; c.stroke(); const r = k >= 1 ? 16 * (1 + dent(t, T + 0.66 + n * 0.13, 1.4)) : 11; c.beginPath(); c.arc(i.tip[0], i.tip[1], r, 0, 7); c.fillStyle = i.color; c.fill(); c.lineWidth = 5; c.strokeStyle = '#fff'; c.stroke(); });
+    s.L.forEach((d) => d.draw(t)); await Promise.all(waits); },
+};
+
+// ---------- Scene: stash. Five kinds of saves go into the real drop box; each becomes a full-height colour block; the same blocks tip back and snap into a style kit. ----------
+// spec: {type: "stash", bg, flip: {dir, n}, drop, items: [{kind: "img"|"video", img, box: [x,y,w,h], tf, pos, link: [x, y, rot, text, logo, color], at}], blocks: [{name, type, ink, img|app|video}], slam: [t...], turn, colours, lines}
+scenes.stash = {
+  build(s, root) { root.style.background = '#f6f3ee'; root.style.overflow = 'hidden'; const F = 'left:0;top:0;width:1920px;height:1080px'; s.A = el('div', `${F};z-index:0;isolation:isolate`, root); el('img', `${F};filter:blur(9px) brightness(.5);transform:scale(1.04)`, s.A, s.bg);
+    s.box = el('div', `left:530px;top:716px;width:860px;height:178px;border-radius:38px;background:#fff url("${s.drop}") center/860px auto no-repeat;box-shadow:0 40px 100px rgba(0,0,0,.5);z-index:25`, s.A); s.cnt = el('div', 'right:-24px;top:-30px;min-width:76px;height:76px;border-radius:40px;background:#e8552d;color:#fff;display:grid;place-items:center;font-size:40px;font-weight:600', s.box);
+    s.it = s.items.map((i) => { const [x, y, w, h] = i.box, g = el('div', `left:${x}px;top:${y}px;width:${w}px;height:${h}px;z-index:${i.kind === 'video' ? 30 : 28};transform-origin:50% 50%`, s.A), c = el('div', `inset:0;transform:perspective(1600px) ${i.tf};border-radius:26px;overflow:hidden;box-shadow:0 40px 90px rgba(0,0,0,.55);background:#000`, g);
+      if (i.kind === 'video') { g.v = el('img', 'left:-100px;top:-20px;width:1180px', c); el('div', 'left:0;right:0;bottom:0;height:120px;background:linear-gradient(to top,rgba(0,0,0,.7),transparent)', c); const t = el('div', 'left:34px;right:34px;bottom:34px;height:9px;border-radius:9px;background:rgba(255,255,255,.35)', c); g.b = el('div', 'left:0;top:0;height:9px;border-radius:9px;background:#ff0033', t); } else el('img', `left:0;top:0;width:100%;height:100%;object-fit:cover;object-position:${i.pos ?? '50% 50%'}`, c, i.img);
+      const [lx, ly, r, text, logo, col] = i.link, l = el('div', `left:${lx - x}px;top:${ly - y}px;height:72px;border-radius:40px;background:#fff;color:#111;display:flex;align-items:center;gap:16px;padding:0 30px 0 ${logo ? 20 : 30}px;font-size:33px;font-weight:500;letter-spacing:-.015em;white-space:nowrap;transform:rotate(${r}deg);box-shadow:0 18px 50px rgba(0,0,0,.4)`, g); l.innerHTML = (logo ? `<i style="width:44px;height:44px;border-radius:12px;background:${col};display:grid;place-items:center"><img src="${logo}" style="width:27px;filter:invert(1)"></i>` : '') + text; return g; });
+    s.pill = el('div', 'left:0;top:0;height:84px;border-radius:50px;background:#fff;color:#111;padding:0 36px;display:flex;align-items:center;font-size:44px;font-weight:500;letter-spacing:-.02em;z-index:946;box-shadow:0 12px 40px rgba(0,0,0,.35)', s.A); s.pill.textContent = 'Save'; s.cur = ui.arrow(s.A, 96);
+    // The blocks live on the kit's plane from the start: flat and full screen first, then the whole plane tips back.
+    s.per = el('div', `${F};perspective:1500px;perspective-origin:50% 40%;overflow:hidden`, root); s.pl = el('div', 'left:0;top:0;width:1920px;height:1300px;transform-origin:0 0', s.per); const ny = 'font-family:NY,ui-serif,Georgia;letter-spacing:-.03em;', mono = 'font-family:ui-monospace,SFMono-Regular,Menlo;';
+    s.kit = [[0, 486, 458, 380, `background:#f2efe8;color:#24201b;${ny}font-size:300px`, 'Aa'], [474, 486, 300, 182, `background:#c8501f;color:#fff3e8;${mono}font-size:84px`, '1,284'], [474, 684, 300, 182, `background:#24201b;color:#efe8dc;${ny}font-style:italic;font-size:50px`, 'A little voice'], [1264, 0, 386, 470, `background:#e7e1d4;color:#24201b;${ny}font-size:78px`, 'Retro warm'], [0, 882, 774, 300, `background:#cfc7b6;color:#24201b;${ny}font-size:88px`, 'The quick brown fox'], [790, 486, 860, 614, `background:#fff url("${s.colours}") 0 0/860px auto`, '']].map(([x, y, w, h, css, t]) => { const d = el('div', `left:${x}px;top:${y}px;width:${w}px;height:${h}px;border-radius:26px;box-shadow:0 22px 50px rgba(60,40,20,.2);display:grid;place-items:center;line-height:1.02;text-align:center;${css}`, s.pl); d.textContent = t; return d; });
+    s.bl = s.blocks.map((b, i) => { const d = el('div', 'overflow:hidden;transform-origin:0 0', s.pl); d.in = el('div', `left:0;top:0;width:480px;height:1080px;transform-origin:0 0;overflow:hidden;background:${b.bg ?? '#222'}`, d); if (b.img) d.pic = el('img', 'left:0;top:0;width:480px;height:1080px;object-fit:cover;object-position:50% 46%', d.in, b.img); if (b.app) d.pic = el('img', 'left:76px;top:226px;width:330px;border-radius:40px;box-shadow:0 40px 80px rgba(0,0,0,.6)', d.in, b.app); if (b.video) { d.v = el('img', 'left:-1120px;top:-70px;width:2900px', d.in); el('div', 'inset:0;background:#c8501f;mix-blend-mode:soft-light', d.in); el('div', 'inset:0;background:linear-gradient(to bottom,rgba(90,30,5,.55),transparent 26%)', d.in); }
+      d.lab = el('div', `left:34px;top:40px;color:${b.ink}`, d.in); d.lab.innerHTML = `<div style="font:400 62px NY,ui-serif,Georgia;letter-spacing:-.02em;line-height:1;white-space:nowrap">${b.name}</div><div style="margin-top:22px;display:inline-flex;height:52px;align-items:center;border-radius:30px;padding:0 22px;font-size:28px;font-weight:500;background:${b.ink === '#24201b' ? '#24201be0' : '#ffffffeb'};color:${b.ink === '#24201b' ? '#fff' : '#24201b'}">${b.video ? '▶&nbsp; ' : ''}${b.type}</div>`; return d; });
+    s.sh = el('div', 'inset:0;background:linear-gradient(to top,rgba(10,8,6,.5),rgba(10,8,6,0) 19%)', root); s.veil = el('div', 'inset:0;background:linear-gradient(to top,#f6f3ee 13%,rgba(246,243,238,.92) 18%,rgba(246,243,238,0) 30%)', root); s.L = s.lines.map((l) => voiceLine({ y: 990, ...l }, root)); },
+  async seek(s, t0) { const t = t0 - s.start, T = s.turn, waits = [], fl = (u) => `${s.flip.dir}/f/${String(clamp(Math.floor(u * 24 + 1e-4), 1, s.flip.n)).padStart(4, '0')}.jpg`, set = (e, u) => { if (e.u !== u) { e.u = u; e.src = u; waits.push(e.decode()); } };
+    s.A.style.display = t < s.slam[3] + 0.1 ? 'block' : 'none'; let n = 0; const stops = [[0, 2000, 980]]; s.items.forEach((i, k) => { const [x, y, w, h] = i.box, g = s.it[k], inn = OPEN(ramp(t, 0.02 + k * 0.04, 0.22)), go = INTO(ramp(t, i.at + 0.05, 0.2)); if (t >= i.at + 0.22) n++; stops.push([i.at, x + w * 0.6, y + h * 0.62, k ? 0.13 : 0.24]); if (g.v) { if (t < i.at + 0.3) set(g.v, fl(0.35 + t)); g.b.style.width = `${(20 + t * 42).toFixed(1)}%`; }
+      g.style.transform = `translate(${((960 - x - w / 2) * go).toFixed(1)}px,${((800 - y - h / 2) * go + (1 - inn) * 120 + Math.sin(t * 2.4 + k * 1.7) * 7 * (1 - go)).toFixed(1)}px) rotate(${(go * (k % 2 ? 24 : -24)).toFixed(1)}deg) scale(${(lerp(0.4, 1, inn) * pressed(t, i.at) * lerp(1, 0.06, go)).toFixed(4)})`; g.style.visibility = t >= 0.02 + k * 0.04 && go < 1 ? 'visible' : 'hidden'; });
+    const bump = s.items.reduce((a, i) => a + dent(t, i.at + 0.24, 0.07), 0); s.box.style.transform = `scale(${(1 + bump * 0.6).toFixed(4)},${(1 - bump).toFixed(4)})`; s.cnt.textContent = n; s.cnt.style.visibility = n ? 'visible' : 'hidden'; s.cnt.style.transform = `scale(${(1 + bump * 3).toFixed(3)})`; const [cx, cy] = ui.path(stops, t, 0.13); s.cur.style.transform = `translate(${cx.toFixed(1)}px,${cy.toFixed(1)}px) scale(${s.items.reduce((a, i) => a * pressed(t, i.at), 1).toFixed(3)})`; s.pill.style.transform = `translate(${(cx - 118).toFixed(1)}px,${(cy - 62).toFixed(1)}px)`; s.cur.style.visibility = s.pill.style.visibility = t < s.items.at(-1).at + 0.2 ? 'visible' : 'hidden';
+    const k = WHIP(ramp(t, T - 0.06, 0.5)), creep = 1 + 0.035 * Math.max(0, t - T - 0.4), jolt = s.slam.reduce((a, b) => a + dent(t, b, 1), 0) * (t < T ? 11 : 0); s.pl.style.transform = `translate3d(${lerp(0, 930, k).toFixed(1)}px,${(lerp(0, 505, k) + jolt).toFixed(1)}px,0) rotateX(${(40 * k).toFixed(2)}deg) rotateZ(${(-9 * k).toFixed(2)}deg) scale(${(lerp(1, 1.34, k) * creep).toFixed(4)}) translate(${(-800 * k).toFixed(1)}px,${(-560 * k).toFixed(1)}px)`;
+    s.bl.forEach((d, i) => { const a = s.slam[i], h = HIT(ramp(t, a - 0.11, 0.11)), from = i % 2 ? 1 : -1, x = lerp(i * 480, i * 316, k), w = lerp(481, 300, k), H2 = lerp(1080, 470, k); d.style.visibility = t >= a - 0.11 ? 'visible' : 'hidden'; d.style.left = `${x.toFixed(1)}px`; d.style.top = `${(from * -1100 * (h - 1) * -1).toFixed(1)}px`; d.style.width = `${w.toFixed(1)}px`; d.style.height = `${H2.toFixed(1)}px`; d.style.borderRadius = `${(26 * k).toFixed(1)}px`; d.style.boxShadow = k > 0.02 ? '0 22px 50px rgba(60,40,20,.2)' : 'none'; const z = Math.max(w / 480, H2 / 1080); d.in.style.transform = `translateY(${((H2 - 1080 * z) * 0.42).toFixed(1)}px) scale(${z.toFixed(4)})`; d.lab.style.opacity = (1 - ramp(k, 0, 0.25)).toFixed(2); if (d.pic) d.pic.style.transform = `translateY(${(Math.sin((t - a) * 2.2 + i) * 10).toFixed(1)}px) rotate(${s.blocks[i].app ? (Math.sin((t - a) * 1.8) * 1.6).toFixed(2) : 0}deg) scale(${(1.05 + 0.03 * Math.max(0, t - a)).toFixed(4)})`; if (d.v && t >= a - 0.15) set(d.v, fl(0.52 + (t - a) * 0.8)); });
+    s.kit.forEach((d, i) => { const a = T + 0.06 + [0, 0.07, 0.12, 0.05, 0.16, 0.1][i], q = HIT(ramp(t, a, 0.16)), hit = dent(t, a + 0.16, 0.06); d.style.visibility = t >= a ? 'visible' : 'hidden'; d.style.transform = `translate(${((1 - q) * [-900, -200, 100, 1100, -500, 1200][i]).toFixed(1)}px,${((1 - q) * [300, 900, 1000, -300, 900, 500][i]).toFixed(1)}px) scale(${(1 - hit).toFixed(4)})`; });
+    s.per.style.background = t >= T - 0.06 ? '#f6f3ee' : 'transparent'; s.sh.style.opacity = t >= s.slam[0] && t < T ? 1 : 0; s.veil.style.opacity = ramp(t, T + 0.1, 0.2).toFixed(2); s.L.forEach((d) => d.draw(t)); await Promise.all(waits); },
+};
+
+// ---------- Scene: apps. "Use that style guide to design your grocery app, your flower app, your next app." Mel's real apps, from real recordings. ----------
+// A phone lifts off the style guide (the stash scene, carried on from spec.kit at spec.kitAt) -> dive into it: the groceries fly out -> the flower grows out of the phone -> that same phone tips back into a wall of screens with one empty phone.
+// spec: {type: "apps", kit: <stash scene>, kitAt, burn|basket|bloom: {dir, from, n}, dive, flower, burst, back, next, bud: <flower cut-out>, food: [[img, x, y, w, rot, blur, dim, delay]], grid: [[img, 'LIVE' or '']...], lines}
+scenes.apps = {
+  build(s, root) { const F = 'left:0;top:0;width:1920px;height:1080px'; root.style.overflow = 'hidden'; root.style.background = '#060403';
+    const phone = (on, x, y, w, src, rim = '#77716a') => { const h = (w * 1748) / 804, b = w * 0.028, d = el('div', `left:${x - w / 2}px;top:${y - h / 2}px;width:${w}px;height:${h}px;border-radius:${w * 0.15}px;background:#000;box-shadow:0 0 0 ${b}px #050505,0 0 0 ${b + w * 0.008}px ${rim}`, on); d.im = el('img', 'left:0;top:0;width:100%;height:100%;border-radius:inherit', d, src); el('i', 'left:34.4%;top:1.6%;width:31.2%;height:4.2%;border-radius:99px;background:#000', d); return d; };
+    const shop = (d, w) => { const b = el('b', `left:21%;top:13.9%;width:60%;height:4%;background:#eaeaea;font:500 ${w * 0.058}px system-ui;letter-spacing:-.01em;color:#111;line-height:1.1`, d); b.textContent = 'Corner Market'; };
+    // 1. The style guide, carried on
+    s.a = el('div', `${F};transform-origin:0 0;overflow:hidden`, root); s.k = { ...s.kit, start: -s.kitAt, lines: [] }; scenes.stash.build(s.k, s.a); s.shadow = el('div', 'left:714px;top:104px;width:352px;height:765px;border-radius:60px;background:#3a2410;filter:blur(38px)', s.k.pl); s.lift = el('div', 'left:0;top:0;width:1920px;height:1300px;transform-origin:0 0', s.k.per); s.p1 = phone(s.lift, 890, 486, 352); shop(s.p1, 352);
+    // 2. The grocery app
+    s.b = el('div', `${F};transform-origin:0 0;background:#060403`, root); s.glow = el('div', 'inset:0;background:radial-gradient(760px 620px at 50% 96%,rgba(255,120,40,.6),rgba(255,110,30,.14) 55%,transparent 75%)', s.b); s.p2 = phone(s.b, 960, 484, 424, '', '#8a4a22'); s.fd = s.food.map(([n, , , w, , bl, dim]) => el('img', `left:0;top:0;width:${w}px;filter:${bl ? `blur(${bl}px) ` : ''}brightness(${dim}) drop-shadow(0 26px 30px rgba(0,0,0,.55))`, s.b, n)); el('div', 'inset:0;background:linear-gradient(to top,#060403 10%,rgba(6,4,3,.75) 17%,transparent 30%)', s.b);
+    // 3 and 4. The flower phone is one cell of the wall of screens, seen flat and close first
+    s.c = el('div', `${F};background:#f6f3ee`, root); s.night = el('div', 'inset:0;background:#05070c radial-gradient(1100px 760px at 50% 36%,rgba(74,96,255,.42),rgba(60,80,230,.1) 55%,transparent 78%)', s.c); const per = el('div', `${F};perspective:1500px;perspective-origin:50% 40%;overflow:hidden`, s.c); s.w = el('div', 'left:0;top:0;width:1px;height:1px;transform-origin:0 0', per); s.cells = [];
+    s.grid.forEach((r, j) => r.forEach((f, i) => { const x = (i - 3) * 292, y = (j - 1) * 590 + (i % 2 ? 70 : -40); if (!f) return; const live = f === 'LIVE', h = el('div', 'left:0;top:0;width:1px;height:1px', s.w); el('div', `left:${x - 122}px;top:${y - 240}px;width:244px;height:540px;border-radius:40px;background:rgba(60,40,20,.34);filter:blur(22px)`, h); const p = phone(h, x, y, 244, live ? '' : f, live ? '#5a66b8' : undefined); if (f.includes('burn')) shop(p, 244); if (live) { s.p3 = p; s.mask = el('div', 'left:0;right:0;top:13%;height:58%;background:linear-gradient(#2c2b27,#1b1c1d 55%,rgba(12,13,15,.9) 88%,transparent)', p); s.fl = el('img', 'left:0;top:8.6%;width:100%;transform-origin:50% 97%;-webkit-mask:linear-gradient(#000 82%,transparent 97%);z-index:3', p, s.bud); h.style.zIndex = 5; h.firstChild.style.opacity = 0; } else s.cells.push([h, Math.hypot(i - 2, (j - 1) * 1.6)]); }));
+    s.w2sh = el('div', 'left:-130px;top:-200px;width:262px;height:570px;border-radius:50px;background:#3a2410;filter:blur(30px);z-index:6', s.w); s.up = el('div', 'left:0;top:0;width:1px;height:1px;transform-origin:0 0', per); s.p4 = phone(s.up, 0, 70, 262, '', '#e8552d'); s.p4.im.remove(); s.p4.style.background = '#fbf9f5'; s.caret = el('div', 'left:50%;top:50%;width:8px;height:88px;margin:-44px -4px;background:#e8552d;border-radius:9px', s.p4);
+    s.v1 = el('div', 'inset:0;background:linear-gradient(to top,#05070c 13%,rgba(5,7,12,.8) 17%,transparent 24%)', s.c); s.v2 = el('div', 'inset:0;background:linear-gradient(to top,#f6f3ee 13%,rgba(246,243,238,.92) 18%,rgba(246,243,238,0) 30%)', s.c); s.L = s.lines.map((l) => voiceLine({ y: 990, z: 99, ...l }, root)); },
+  async seek(s, t0) { const t = t0 - s.start, waits = [], set = (e, u) => { if (e.u !== u) { e.u = u; e.src = u; waits.push(e.decode()); } }, play = (e, c, a, b) => set(e, `${c.dir}/f/${String(clamp(Math.round(lerp(1, c.n, ramp(t, a, b - a))), 1, c.n)).padStart(4, '0')}.jpg`), cam = (d, u, a, b) => { const q = pushZ(u, t, a, b); d.style.transform = pushT(u, q); d.style.filter = q.fast > 0.04 ? `blur(${(q.fast * 7).toFixed(1)}px)` : 'none'; };
+    const A = t < s.dive, B = !A && t < s.flower, C = t >= s.flower; s.a.style.display = A ? 'block' : 'none'; s.b.style.display = B ? 'block' : 'none'; s.c.style.display = C ? 'block' : 'none';
+    if (A) { waits.push(scenes.stash.seek(s.k, t)); play(s.p1.im, s.burn, 0.1, s.dive); const u = OPEN(ramp(t, 0.04, 0.34)), z = lerp(0, 120, u) + dent(t, 0.36, 14); s.p1.style.visibility = s.shadow.style.visibility = t >= 0.04 ? 'visible' : 'hidden'; s.lift.style.transform = `${s.k.pl.style.transform} translateZ(${z.toFixed(1)}px)`; s.p1.style.transform = `translateY(${((1 - u) * 160).toFixed(1)}px) scale(${lerp(0.25, 1, u).toFixed(4)})`; s.shadow.style.opacity = (0.5 * u).toFixed(3); s.shadow.style.transform = `translateY(${(110 * u).toFixed(1)}px) scale(${lerp(0.25, 1, u).toFixed(3)})`; cam(s.a, { in: 1, creep: 0.02, out: 13, outDur: 0.26, at: [960, 500], to: [1130, 735] }, 0, s.dive); }
+    if (B) { const b = s.dive; play(s.p2.im, s.basket, b, s.flower); s.p2.style.transform = `scale(${lerp(0.66, 1, OUTOF(ramp(t, b, 0.36))).toFixed(4)})`; s.food.forEach(([, x, y, , rot, , , d], i) => { const q = OUTOF(ramp(t, b + d, 0.5)), far = 1 + 0.16 * Math.max(0, t - b - d); s.fd[i].style.visibility = t >= b + d ? 'visible' : 'hidden'; s.fd[i].style.transform = `translate(${(960 + (x - 960) * q * far).toFixed(1)}px,${(330 + (y - 330) * q * far).toFixed(1)}px) translate(-50%,-50%) rotate(${(rot * (q * 1.6 - 0.6) + (t - b) * rot * 0.5).toFixed(1)}deg) scale(${(lerp(0.12, 1, q) * far).toFixed(4)})`; }); s.glow.style.opacity = lerp(0.35, 1, ramp(t, b, 0.5)).toFixed(2); cam(s.b, { in: 1, creep: 0.05, out: 11, outDur: 0.22, at: [960, 480], to: [960, 720] }, b, s.flower); }
+    if (C) { const c = s.flower, k = WHIP(ramp(t, s.back, 0.56)), inn = lerp(0.62, 1, OUTOF(ramp(t, c, 0.34))) * (1 + 0.05 * Math.min(t - c, 1)), z0 = 1.803 * inn, cr = 1 + 0.04 * Math.max(0, t - s.back - 0.4); play(s.p3.im, s.bloom, c + 0.02, s.burst + 0.06);
+      const tf = `translate3d(${lerp(960 + 292 * z0, 930, k).toFixed(1)}px,${lerp(566 + 40 * z0, 430, k).toFixed(1)}px,0) rotateX(${(40 * k).toFixed(2)}deg) rotateZ(${(-9 * k).toFixed(2)}deg) scale(${(lerp(z0, 1.2, k) * cr).toFixed(4)})`; s.w.style.transform = tf; const up = OPEN(ramp(t, s.next, 0.26)); s.up.style.transform = `${tf} translateZ(${(110 * up + dent(t, s.next + 0.24, 14)).toFixed(1)}px)`; s.p4.style.visibility = s.w2sh.style.visibility = t >= s.next ? 'visible' : 'hidden'; s.p4.style.transform = `scale(${lerp(0.3, 1, up).toFixed(4)})`; s.w2sh.style.opacity = (0.45 * up).toFixed(3); s.w2sh.style.transform = `translateY(${(70 * up).toFixed(1)}px) scale(${lerp(0.3, 1, up).toFixed(3)})`; s.caret.style.opacity = (t - s.next) % 0.5 < 0.3 ? 1 : 0;
+      const g = OPEN(ramp(t, s.burst, 0.3)), out = lerp(1, 1.55, g) + dent(t, s.burst + 0.2, 0.05) + 0.1 * Math.max(0, t - s.burst), f = lerp(out, 1, k); s.fl.style.visibility = s.mask.style.visibility = t >= s.burst ? 'visible' : 'hidden'; s.fl.style.transform = `scale(${f.toFixed(4)}) rotate(${((1 - g) * -5 * (t >= s.burst ? 1 : 0)).toFixed(2)}deg)`;
+      s.cells.forEach(([h, d]) => { h.style.opacity = ramp(t, s.back + 0.08 + d * 0.025, 0.12).toFixed(2); }); s.night.style.opacity = s.v1.style.opacity = (1 - ramp(t, s.back + 0.07, 0.09)).toFixed(3); s.v2.style.opacity = ramp(t, s.back + 0.1, 0.16).toFixed(3); }
+    s.L.forEach((d) => d.draw(t)); await Promise.all(waits); },
+};
+
+// Pin a w x h element (transform-origin 0 0) onto four screen corners [TL, TR, BR, BL].
+const quadFit = (w, h, q) => { const M = [], b = []; [[0, 0], [w, 0], [w, h], [0, h]].forEach(([x, y], i) => { const [X, Y] = q[i]; M.push([x, y, 1, 0, 0, 0, -x * X, -y * X], [0, 0, 0, x, y, 1, -x * Y, -y * Y]); b.push(X, Y); }); for (let i = 0; i < 8; i++) { let p = i; for (let j = i; j < 8; j++) if (Math.abs(M[j][i]) > Math.abs(M[p][i])) p = j; [M[i], M[p]] = [M[p], M[i]]; [b[i], b[p]] = [b[p], b[i]]; for (let j = 0; j < 8; j++) if (j !== i) { const f = M[j][i] / M[i][i]; for (let k = i; k < 8; k++) M[j][k] -= f * M[i][k]; b[j] -= f * b[i]; } } const m = b.map((v, i) => v / M[i][i]); return `matrix3d(${[m[0], m[3], 0, m[6], m[1], m[4], 0, m[7], 0, 0, 1, 0, m[2], m[5], 0, 1].join(',')})`; };
+const phoneCard = (on, x, y, w, src, rim = '#77716a') => { const h = (w * 1748) / 804, b = w * 0.028, d = el('div', `left:${x - w / 2}px;top:${y - h / 2}px;width:${w}px;height:${h}px;border-radius:${w * 0.15}px;background:#000;box-shadow:0 0 0 ${b}px #050505,0 0 0 ${b + w * 0.008}px ${rim},0 20px 40px rgba(0,0,0,.6)`, on); el('img', 'left:0;top:0;width:100%;height:100%;border-radius:inherit', d, src); return d; };
+
+// ---------- Scene: wash. The Dissector: a jealous look, the panel click, the app tumbling in a washing machine whose door is the record button, its screens pegged on a clothesline, then flying into the map. ----------
+// spec: {type: "wash", clip: {dir, n}, bud, grow, t: [panel, drum, line, map] (starts), panel: [off, on], click, drum: {bg, at: [x, y, r], rec, items: [[img, r, a, w, spin]]}, line: {bg, cards: <photo with the cards>, items: [{img, name, q: [4 corners], peg: [4 corners], slot: [flow, n]}]}, tags: [[x0, y0, x, y, text, color, at]], flows: [[x, y, title, note, [img...]]], joins: [[path, x, y, label, lx, ly]], lines}
+scenes.wash = {
+  build(s, root) { const F = 'left:0;top:0;width:1920px;height:1080px', full = (css, on) => el('div', `${F};transform-origin:0 0;overflow:hidden;${css}`, on), low = (c, on, a = 34) => el('div', `inset:0;background:linear-gradient(to top,${c},rgba(4,4,5,0) ${a}%)`, on); root.style.background = '#000'; root.style.overflow = 'hidden';
+    // 1. Jealous
+    s.a = full('', root); s.bg = el('img', F, s.a); el('div', 'inset:0;background:radial-gradient(620px 520px at 560px 420px,rgba(70,100,255,.15),transparent 70%);mix-blend-mode:screen', s.a); s.fl = el('img', `left:${658 - 180}px;top:${560 - 479 * 0.9}px;width:360px;transform-origin:50% 90%;filter:drop-shadow(0 20px 30px rgba(0,0,0,.55));-webkit-mask:linear-gradient(#000 88%,transparent 99%)`, s.a, s.bud); s.hand = el('img', `${F};clip-path:polygon(632px 514px,742px 512px,744px 640px,790px 640px,800px 780px,560px 780px,570px 600px,634px 590px)`, s.a); low('rgba(4,4,5,.86)', s.a);
+    // 2. The click
+    s.b = full('background:#fff', root); const pb = el('div', `${F};perspective:1500px;perspective-origin:50% 40%`, s.b); s.pl = el('div', 'left:0;top:0;transform-origin:0 0', pb); const d = el('div', 'left:0;top:0;width:372px;height:576px;border-radius:20px;overflow:hidden;background:#f5f5f5;box-shadow:0 24px 70px rgba(40,30,20,.2)', s.pl); s.pa = s.panel.map((u) => el('img', 'left:0;top:0;width:372px', d, u)); s.cur = ui.arrow(s.b, 128); el('div', 'inset:0;background:linear-gradient(to top,#fff 13%,rgba(255,255,255,.92) 18%,rgba(255,255,255,0) 30%)', s.b);
+    // 3. The wash
+    s.c = full('background:#0b0706', root); const D = s.drum, [X, Y, R] = D.at, circ = (r, css, on = s.c) => el('div', `left:${X - r}px;top:${Y - r}px;width:${2 * r}px;height:${2 * r}px;border-radius:50%;${css}`, on); el('img', `${F};filter:brightness(.62) saturate(.9)`, s.c, D.bg); s.halo = circ(424, 'box-shadow:0 0 150px 30px rgba(255,40,25,.55)'); const h = circ(R, 'overflow:hidden;background:#080606'); s.spin = el('div', `left:${R}px;top:${R}px;width:1px;height:1px;transform-origin:0 0`, h); s.sc = D.items.map(([u, , , w]) => phoneCard(s.spin, 0, 0, w, u)); circ(R, 'background:radial-gradient(circle,transparent 55%,rgba(0,0,0,.75) 100%)'); el('img', `${F};mix-blend-mode:screen;opacity:.5;filter:contrast(1.5) brightness(.75);clip-path:circle(${R}px at ${X}px ${Y}px)`, s.c, D.bg);
+    const mask = `-webkit-mask:radial-gradient(circle,transparent ${R - 1}px,#000 ${R + 1}px)`; s.red = [circ(424, `background:#ff1e14;mix-blend-mode:color;${mask}`), circ(424, `background:#ff2a1c;mix-blend-mode:hard-light;opacity:.26;${mask}`)]; el('img', `${F};filter:brightness(.6);clip-path:inset(526px 1208px 506px 548px round 10px)`, s.c, D.bg); low('rgba(4,4,5,.96) 9%,rgba(4,4,5,.7) 15%', s.c, 28);
+    s.isl = el('div', 'left:812px;top:54px;width:316px;height:84px;border-radius:50px;background:#000;display:flex;align-items:center;justify-content:space-between;padding:0 36px 0 30px;color:#ff453a;font-size:42px;font-weight:600;font-variant-numeric:tabular-nums;box-shadow:0 14px 40px rgba(0,0,0,.5);box-sizing:border-box', s.c); s.isl.innerHTML = '<i style="position:static;width:38px;height:38px;border-radius:50%;background:#ff453a;box-shadow:0 0 0 6px #000,0 0 0 10px #ff453a"></i><span></span>';
+    // 5. The map (under the clothesline, so the line can clear off it)
+    s.e = full('background:#fff', root); const pe = el('div', `${F};perspective:1500px;perspective-origin:50% 40%`, s.e); s.m = el('div', 'left:0;top:0;width:2600px;height:2000px;transform-origin:0 0;background:radial-gradient(circle,#d4d4d4 2.4px,transparent 3px) 0 0/46px 46px', pe); s.fw = s.flows.map(([x, y, t, n, fs]) => { const W2 = fs.length * 236 + 44, f = el('div', `left:${x}px;top:${y}px;width:${W2}px;height:622px;border-radius:30px;background:#fff;box-shadow:0 24px 60px rgba(0,0,0,.16),0 0 0 1px #ececec`, s.m); el('div', 'left:30px;top:24px;font-size:34px;font-weight:600;letter-spacing:-.02em;white-space:nowrap;color:#111', f).innerHTML = `${t} <span style="color:#999;font-weight:500">${fs.length}</span>`; el('div', 'left:30px;top:66px;font-size:23px;color:#777;letter-spacing:-.01em;white-space:nowrap', f).textContent = n; f.im = fs.map((u, i) => el('img', `left:${30 + i * 236}px;top:112px;width:220px;height:478px;border-radius:32px`, f, u)); return f; });
+    const g = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); g.setAttribute('style', 'position:absolute;left:0;top:0;width:2600px;height:2000px;overflow:visible'); g.innerHTML = s.joins.map(([q, x, y]) => `<path d="${q}" pathLength="1" fill="none" stroke="#111" stroke-width="5" stroke-dasharray="1 1"/><circle cx="${x}" cy="${y}" r="15" fill="#ff2d55" stroke="#fff" stroke-width="5"/>`).join(''); s.m.append(g); s.jp = [...g.querySelectorAll('path')]; s.jd = [...g.querySelectorAll('circle')]; s.jl = s.joins.map(([, , , t, x, y]) => { const e = el('div', `left:${x}px;top:${y}px;height:50px;border-radius:30px;background:#111;color:#fff;padding:0 22px;display:flex;align-items:center;font-size:25px;font-weight:500;white-space:nowrap`, s.m); e.textContent = t; return e; }); s.ve = el('div', 'inset:0;background:linear-gradient(to top,#fff 13%,rgba(255,255,255,.92) 18%,rgba(255,255,255,0) 30%)', s.e);
+    // 4. The clothesline
+    s.d = full('', root); s.room = el('div', F, s.d); el('img', F, s.room, s.line.bg); s.hang = s.line.items.map((i) => { const rd = (q, r) => q.map((p, k) => { const a = q[(k + 3) % 4], b = q[(k + 1) % 4], to = (o) => { const l = Math.hypot(o[0] - p[0], o[1] - p[1]); return `${p[0] + ((o[0] - p[0]) * r) / l} ${p[1] + ((o[1] - p[1]) * r) / l}`; }; return `${k ? 'L' : 'M'}${to(a)}Q${p[0]} ${p[1]} ${to(b)}`; }).join('') + 'Z', o = [(i.peg[0][0] + i.peg[1][0] + i.peg[2][0] + i.peg[3][0]) / 4, (i.peg[0][1] * 0.4 + i.peg[2][1] * 0.6)], G = el('div', `${F};transform-origin:${o[0]}px ${o[1]}px`, s.d); G.ph = el('img', `${F};clip-path:path('${rd(i.q, 22)}')`, G, s.line.cards); G.c = el('div', 'left:0;top:0;width:400px;height:980px;transform-origin:0 0;border-radius:40px', G); G.im = el('img', 'left:18px;top:74px;width:364px;height:791px;border-radius:52px', G.c, i.img); G.n = el('b', 'left:30px;bottom:30px;font-size:50px;font-weight:500;letter-spacing:-.02em;color:#111;white-space:nowrap', G.c); G.n.textContent = i.name; G.pg = el('img', `${F};clip-path:polygon(${i.peg.map((p) => `${p[0]}px ${p[1]}px`).join(',')})`, G, s.line.cards); return G; }); s.ld = low('rgba(4,4,5,.88)', s.d, 30);
+    s.tg = s.tags.map(([, , , , t, c]) => { const e = el('div', 'left:0;top:0;filter:drop-shadow(0 10px 18px rgba(0,0,0,.35))', s.d); e.innerHTML = `<svg width="44" height="44" viewBox="0 0 26 26" style="display:block"><path d="M3 2 L23 10 L13.5 13.2 L10 23 Z" fill="${c}" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg><b style="position:absolute;left:34px;top:38px;background:${c};color:#fff;border-radius:13px;padding:9px 17px;font-size:29px;font-weight:600;letter-spacing:-.01em;white-space:nowrap">${t}</b>`; return e; });
+    // Where each hanging screen lands on the slanted map
+    s.tilt = (z) => `translate3d(930px,480px,0px) rotateX(40deg) rotateZ(-9deg) scale(${z}) translate(-1180px,-790px)`; const M = new DOMMatrix(s.tilt(1.02)), P2 = (x, y) => { const q = M.transformPoint(new DOMPoint(x, y)), k = 1500 / (1500 - q.z); return [960 + (q.x - 960) * k, 432 + (q.y - 432) * k]; }; s.to = s.line.items.map(({ slot: [f, n] }) => { const x = s.flows[f][0] + 30 + n * 236 - 10.9, y = s.flows[f][1] + 112 - 44.7; return [P2(x, y), P2(x + 241.8, y), P2(x + 241.8, y + 592.3), P2(x, y + 592.3)]; }); s.L = s.lines.map((l) => voiceLine({ z: 99, ...l }, root)); },
+  async seek(s, t0) { const t = t0 - s.start, [tb, tc, td, te] = s.t, waits = [], cam = (d, u, a, b) => { const q = pushZ(u, t, a, b); d.style.transform = pushT(u, q); d.style.filter = q.fast > 0.04 ? `blur(${(q.fast * 7).toFixed(1)}px)` : 'none'; }, on = (d, v) => (d.style.display = v ? 'block' : 'none'), see = (e, v) => (e.style.visibility = v ? 'visible' : 'hidden');
+    on(s.a, t < tb); on(s.b, t >= tb && t < tc); on(s.c, t >= tc && t < td); on(s.d, t >= td && t < te + 0.42); on(s.e, t >= te);
+    if (t < tb) { const u = `${s.clip.dir}/f/${String(clamp(Math.floor((t + (s.clip.from ?? 0)) * 24 + 1e-4) + 1, 1, s.clip.n)).padStart(4, '0')}.jpg`; if (s.u !== u) { s.u = u; s.bg.src = s.hand.src = u; waits.push(s.bg.decode(), s.hand.decode()); } const g = OPEN(ramp(t, s.grow, 0.5)); see(s.fl, t >= s.grow); s.fl.style.transform = `rotate(${(lerp(-8, -62, g) + Math.sin((t - s.grow) * 3.2) * 2.4 * g).toFixed(2)}deg) scale(${(lerp(0.05, 1, g) + dent(t, s.grow + 0.34, 0.07) + 0.03 * Math.max(0, t - s.grow)).toFixed(4)})`; cam(s.a, { in: 1.06, creep: 0.03, out: 15, outDur: 0.26, at: [760, 430], to: [688, 590] }, 0, tb); }
+    else if (t < tc) { const a = t - tb, z = lerp(3.1, 4.2, OUTOF(ramp(a, 0, 0.36))) * (1 + 0.06 * a) * Math.pow(9, INTO(ramp(t, tc - 0.2, 0.2))), c = OUTOF(ramp(a, 0.02, s.click - 0.1)); s.pl.style.transform = `translate3d(900px,470px,0) rotateX(46deg) rotateZ(-9deg) scale(${z.toFixed(4)}) translate(-137px,-422px)`; see(s.pa[1], a >= s.click); s.cur.style.transform = `translate(${lerp(1500, 1010, c).toFixed(1)}px,${lerp(980, 500, c).toFixed(1)}px) scale(${pressed(a, s.click).toFixed(3)})`; s.cur.style.opacity = 1 - ramp(t, tc - 0.14, 0.06); s.b.style.filter = t > tc - 0.16 ? `blur(${(INTO(ramp(t, tc - 0.2, 0.2)) * 9).toFixed(1)}px)` : 'none'; }
+    else if (t < td) { const a = t - tc, rec = s.drum.rec, r = a >= rec, w = 3.1 * a + 9 * Math.pow(Math.max(0, a - (td - tc) + 0.62), 2), glow = r ? 0.75 + 0.25 * Math.cos((a - rec) * 9) : 0; s.drum.items.forEach(([, rad, a0, , sp], i) => { const th = a0 + w, lift = rad * (1 + 0.16 * Math.sin(w * 1.7 + i * 2.1)); s.sc[i].style.transform = `translate(${(Math.cos(th) * lift).toFixed(1)}px,${(Math.sin(th) * lift + 18 * Math.sin(w * 2.3 + i)).toFixed(1)}px) rotate(${((th + sp * w * 0.35) * 57.3 + 90).toFixed(1)}deg)`; }); s.red[0].style.opacity = r ? 1 : 0; s.red[1].style.opacity = (0.3 * glow).toFixed(3); s.halo.style.opacity = glow.toFixed(3); see(s.isl, r); s.isl.style.transform = `scale(${lerp(0.4, 1, OPEN(ramp(a, rec, 0.18))).toFixed(3)})`; s.isl.lastChild.textContent = `0:${String(Math.min(59, Math.floor(Math.max(0, a - rec) * 11))).padStart(2, '0')}`; const j = r ? dent(t, tc + rec, 1) * 10 : 0; cam(s.c, { from: 1, in: 1.05, creep: 0.04, out: 5, outDur: 0.24, at: [970, 545] }, tc, td); s.c.style.transform += ` translate(${(Math.sin(a * 61) * 1.6).toFixed(1)}px,${(Math.sin(a * 53) * 2 + j).toFixed(1)}px)`; }
+    if (t >= td && t < te + 0.42) { s.hang.forEach((G, i) => { const it = s.line.items[i], at = td + 0.02 + [0.16, 0.06, 0, 0.1, 0.22][i], k = OUTOF(ramp(t, at, 0.3)), fly = WHIP(ramp(t, te - 0.02 + i * 0.016, 0.36)), sw = t > at + 0.12 ? 11 * Math.exp(-3 * (t - at - 0.12)) * Math.sin((t - at - 0.12) * 9.5) * (i % 2 ? -1 : 1) : 0, q = it.q.map(([x, y], n) => [lerp(x, s.to[i][n][0], fly), lerp(y, s.to[i][n][1], fly)]); see(G, t >= at); G.style.transform = `translate(${((960 - (it.q[0][0] + it.q[2][0]) / 2) * (1 - k) * 0.9).toFixed(1)}px,${((1 - k) * 210).toFixed(1)}px) rotate(${((1 - k) * (i % 2 ? 70 : -70) + sw * (1 - fly)).toFixed(2)}deg) scale(${lerp(2.5, 1, k).toFixed(4)})`; G.c.style.transform = quadFit(400, 980, q); G.c.style.mixBlendMode = fly > 0 ? 'normal' : 'multiply'; G.c.style.background = fly > 0 ? `rgba(236,234,231,${(1 - ramp(fly, 0.3, 0.6)).toFixed(2)})` : 'transparent'; G.n.style.opacity = (1 - ramp(fly, 0, 0.4)).toFixed(2); see(G.ph, t >= at && fly === 0); G.pg.style.opacity = (1 - ramp(fly, 0, 0.1)).toFixed(2); see(G.pg, t >= at); });
+      const gone = ramp(t, te + 0.02, 0.1); s.room.style.opacity = s.ld.style.opacity = (1 - gone).toFixed(3); s.d.style.background = 'transparent'; s.tags.forEach(([x0, y0, x, y, , , at], i) => { const k = OUTOF(ramp(t, at - 0.3, 0.3)); see(s.tg[i], t >= at - 0.3 && t < te); s.tg[i].style.transform = `translate(${lerp(x0, x, k).toFixed(1)}px,${lerp(y0, y, k).toFixed(1)}px) scale(${pressed(t, at).toFixed(3)})`; }); }
+    if (t >= te) { const landed = te + 0.4, own = s.line.items.map((i) => i.slot.join()); s.m.style.transform = s.tilt((1.02 * (1 + 0.035 * Math.max(0, t - landed - 0.02))).toFixed(4)); s.fw.forEach((f, i) => { const a = te + 0.06 + i * 0.05, k = OPEN(ramp(t, a, 0.24)); see(f, t >= a); f.style.transform = `scale(${lerp(0.7, 1, k).toFixed(4)})`; f.style.opacity = ramp(t, a, 0.08).toFixed(2); f.im.forEach((m, n) => { const mine = own.includes(`${i},${n}`), b = te + 0.24 + i * 0.05 + n * 0.035; m.style.visibility = t >= (mine ? landed : b) ? 'visible' : 'hidden'; m.style.transform = mine ? 'none' : `scale(${lerp(0.5, 1, OPEN(ramp(t, b, 0.16))).toFixed(3)})`; }); }); s.ve.style.opacity = ramp(t, te + 0.1, 0.12).toFixed(2);
+      s.joins.forEach((_, i) => { const a = te + 0.5 + i * 0.13; see(s.jd[i], t >= a); see(s.jp[i], t >= a); s.jp[i].style.strokeDashoffset = (1 - OUTOF(ramp(t, a, 0.34))).toFixed(4); see(s.jl[i], t >= a + 0.1); s.jl[i].style.transform = `scale(${lerp(0.4, 1, OPEN(ramp(t, a + 0.1, 0.16))).toFixed(3)})`; }); }
+    s.L.forEach((d) => d.draw(t)); await Promise.all(waits); },
+};
+
+// The slanted side panel and its click, for any tool: panelClick(root, [off, on], row) -> draw(a, len, click) with a = seconds since it started.
+function panelClick(root, imgs, row) { const b = el('div', 'left:0;top:0;width:1920px;height:1080px;overflow:hidden;background:#fff', root), per = el('div', 'left:0;top:0;width:1920px;height:1080px;perspective:1500px;perspective-origin:50% 40%', b), pl = el('div', 'left:0;top:0;transform-origin:0 0', per), d = el('div', 'left:0;top:0;width:372px;height:576px;border-radius:20px;overflow:hidden;background:#f5f5f5;box-shadow:0 24px 70px rgba(40,30,20,.2)', pl), im = imgs.map((u) => el('img', 'left:0;top:0;width:372px', d, u)), cur = ui.arrow(b, 128); el('div', 'inset:0;background:linear-gradient(to top,#fff 13%,rgba(255,255,255,.92) 18%,rgba(255,255,255,0) 30%)', b);
+  b.draw = (a, len, click) => { const k = INTO(ramp(a, len - 0.2, 0.2)), z = lerp(3.1, 4.2, OUTOF(ramp(a, 0, 0.34))) * (1 + 0.06 * a) * Math.pow(9, k), c = OUTOF(ramp(a, 0, click - 0.06)); pl.style.transform = `translate3d(900px,470px,0) rotateX(46deg) rotateZ(-9deg) scale(${z.toFixed(4)}) translate(-137px,${-row}px)`; im[1].style.visibility = a >= click ? 'visible' : 'hidden'; cur.style.transform = `translate(${lerp(1500, 1030, c).toFixed(1)}px,${lerp(980, 505, c).toFixed(1)}px) scale(${pressed(a, click).toFixed(3)})`; cur.style.opacity = 1 - ramp(a, len - 0.14, 0.06); b.style.filter = k > 0.04 ? `blur(${(k * 9).toFixed(1)}px)` : 'none'; }; return b; }
+
+// ---------- Scene: salon. The magic mirror (Idea Checker: each bulb is an app) and the gossip under the hood dryers (Competitor Analysis as speech bubbles). ----------
+// spec: {type: "salon", mirror: {dir, n, from}, gossip: {dir, n}, t: [check, answer, comp, ladies], check: {imgs, row, click}, comp: {...}, bulbs: [[x, y]... clockwise], lit (stay on), count: {from, to} (00:00:60 to 00), drop (the rest go dark), say: {q, big, rows: [[text, at]], at}, views: [{t, x, y, z}], bubbles: [{x, y, w, r, tail, q, big, small, at}], lines}
+scenes.salon = {
+  build(s, root) { const F = 'left:0;top:0;width:1920px;height:1080px', full = (css) => el('div', `${F};transform-origin:0 0;overflow:hidden;${css}`, root), low = (on, a, b) => el('div', `inset:0;background:linear-gradient(to top,rgba(4,4,5,${a}),rgba(4,4,5,0) ${b}%)`, on); root.style.background = '#000'; root.style.overflow = 'hidden';
+    s.a = full(''); s.bg = el('img', F, s.a); s.warm = el('div', 'inset:0;background:radial-gradient(1300px 620px at 50% 0,rgba(255,180,90,.34),transparent 75%);mix-blend-mode:screen', s.a); s.gl = s.bulbs.map(([x, y]) => { const g = el('div', `left:${x}px;top:${y}px;width:1px;height:1px`, s.a); el('div', 'left:-230px;top:-230px;width:460px;height:460px;border-radius:50%;background:radial-gradient(circle,rgba(255,214,150,.95) 0,rgba(255,190,105,.55) 9%,rgba(255,160,70,.2) 26%,transparent 66%);mix-blend-mode:screen', g); el('div', 'left:-31px;top:-33px;width:66px;height:66px;border-radius:50%;background:radial-gradient(circle at 50% 46%,#fffdf4 34%,#ffe3ae 66%,rgba(255,190,110,.85));filter:blur(1.2px)', g); return g; });
+    const mid = (top, css, t) => { const e = el('div', `left:0;top:${top}px;width:100%;text-align:center;white-space:nowrap;${css}`, s.sy); e.textContent = t; return e; }; s.sy = el('div', 'left:780px;top:168px;width:800px;color:#fff;text-shadow:0 0 34px rgba(255,200,130,.65)', s.a);
+    s.ck = mid(28, "font-size:176px;font-weight:400;letter-spacing:-.045em;line-height:1;font-variant-numeric:tabular-nums;color:#fff4dd;text-shadow:0 0 26px rgba(255,190,110,.9),0 0 90px rgba(255,150,60,.55)", ''); s.sq = mid(0, 'font-size:31px;font-weight:500;color:#ffe2b6;letter-spacing:-.01em', s.say.q); s.sb = mid(40, 'font-size:148px;font-weight:500;letter-spacing:-.05em;line-height:1.02;transform-origin:50% 60%', s.say.big); s.sr = s.say.rows.map(([t], i) => mid(206 + i * 46, 'font-size:35px;font-weight:500;letter-spacing:-.015em', t)); low(s.a, 0.88, 32);
+    s.p1 = panelClick(root, s.check.imgs, s.check.row); s.p2 = panelClick(root, s.comp.imgs, s.comp.row);
+    s.g = full(''); s.gb = el('img', `${F};filter:brightness(.92)`, s.g); s.bb = s.bubbles.map((b) => { const e = el('div', `left:${b.x}px;top:${b.y}px;width:${b.w}px;box-sizing:border-box;border-radius:34px;background:#fff;color:#111;padding:26px 32px 30px;box-shadow:0 30px 70px rgba(0,0,0,.5);transform-origin:${b.tail + 20}px calc(100% + 34px)`, s.g); e.innerHTML = `<div style="position:static;font-size:25px;color:#777;font-weight:500;letter-spacing:-.01em">${b.q}</div><div style="position:static;font-size:47px;font-weight:600;letter-spacing:-.035em;line-height:1.04;margin-top:8px">${b.big}</div><div style="position:static;font-size:27px;font-weight:500;color:#555;letter-spacing:-.01em;margin-top:12px;line-height:1.25">${b.small}</div><i style="position:absolute;left:${b.tail}px;bottom:-34px;border:20px solid transparent;border-top-color:#fff;border-bottom:0;border-top-width:36px"></i>`; return e; }); low(root, 0.9, 30).style.display = 'none'; s.lo = low(root, 0.9, 30); s.L = s.lines.map((l) => voiceLine({ z: 99, ...l }, root)); },
+  async seek(s, t0) { const t = t0 - s.start, [tb, tc, td, te] = s.t, waits = [], on = (d, v) => (d.style.display = v ? 'block' : 'none'), see = (e, v) => (e.style.visibility = v ? 'visible' : 'hidden'), film = (e, c, a) => { const u = `${c.dir}/f/${String(clamp(Math.floor(a * 24 + 1e-4) + 1, 1, c.n)).padStart(4, '0')}.jpg`; if (e.u !== u) { e.u = u; e.src = u; waits.push(e.decode()); } }, ans = t >= tc && t < td; on(s.a, t < tb || ans); on(s.p1, t >= tb && t < tc); on(s.p2, t >= td && t < te); on(s.g, t >= te); on(s.lo, t >= te);
+    if (t < tb) { film(s.bg, s.mirror, t); s.gl.forEach((g) => see(g, false)); see(s.sy, false); s.warm.style.opacity = 0; const u = { in: 1.06, creep: 0.04, out: 12, outDur: 0.24, at: [1100, 160], to: [1180, 330] }, q = pushZ(u, t, 0, tb); s.a.style.transform = pushT(u, q); s.a.style.filter = q.fast > 0.04 ? `blur(${(q.fast * 7).toFixed(1)}px)` : 'none'; }
+    else if (t < tc) s.p1.draw(t - tb, tc - tb, s.check.click);
+    else if (ans) { const a = t - tc, C = s.count, fr = Math.floor(a * 24 + 1e-4) / 24, go = ramp(fr, C.from, C.to - C.from), done = a >= s.say.at - 0.1; let m = s.mirror.from + a; if (m > 3) { const L = 0.7, r = (m - 3) % (2 * L); m = 3 - (r < L ? r : 2 * L - r); } film(s.bg, s.mirror, m); see(s.sy, true); see(s.ck, a >= 0.04 && !done); s.ck.textContent = `00:00:${String(Math.round(60 * (1 - go))).padStart(2, '0')}`; s.ck.style.transform = `scale(${(lerp(0.7, 1, OPEN(ramp(a, 0.04, 0.2))) + 0.07 * go).toFixed(4)})`;
+      // Bulbs run round the frame with the clock; then only the apps with real users stay lit.
+      let n = 0; s.gl.forEach((g, i) => { const b = C.from + ((C.to - C.from) * i) / s.gl.length, k = a - b, off = i >= s.lit && a >= s.drop + (i - s.lit) * 0.012; see(g, k >= 0 && !off); if (k >= 0 && !off) n++; g.style.transform = `scale(${(1 + 0.45 * Math.exp(-14 * Math.max(0, k)) + (a >= C.to ? 0.35 * Math.exp(-10 * (a - C.to)) : 0)).toFixed(3)})`; }); s.warm.style.opacity = (n / s.gl.length).toFixed(2); const b = tc + s.say.at, k = HIT(ramp(t, b - 0.1, 0.1)); see(s.sq, t >= b); see(s.sb, done); s.sb.style.transform = `scale(${(lerp(1.7, 1, k) - dent(t, b, 0.05)).toFixed(4)})`; s.sb.style.opacity = k.toFixed(2); s.say.rows.forEach(([, r], i) => see(s.sr[i], a >= r)); const u = { in: 1.05, creep: 0.035, out: 10, outDur: 0.22, at: [1150, 50], to: [1180, 560] }, q = pushZ(u, t, tc, td); s.a.style.transform = pushT(u, q); s.a.style.filter = q.fast > 0.04 ? `blur(${(q.fast * 7).toFixed(1)}px)` : 'none'; }
+    else if (t < te) s.p2.draw(t - td, te - td, s.comp.click);
+    else { film(s.gb, s.gossip, t - te); const V = s.views; let i = 0; while (i < V.length - 1 && t >= V[i + 1].t - 0.12) i++; const b = V[i], a = V[Math.max(0, i - 1)], k = i ? WHIP(ramp(t, b.t - 0.12, b.dur ?? 0.3)) : 1, inn = i ? 1 : lerp(0.86, 1, OUTOF(ramp(t, te, 0.3))), z = Math.max(1, lerp(a.z, b.z, k) * inn * (1 + 0.03 * Math.max(0, t - b.t))), x = lerp(a.x, b.x, k), y = lerp(a.y, b.y, k); s.g.style.transform = `translate(${clamp(960 - x * z, 1920 - 1920 * z, 0).toFixed(1)}px,${clamp(540 - y * z, 1080 - 1080 * z, 0).toFixed(1)}px) scale(${z.toFixed(4)})`; s.bubbles.forEach((c, n) => { const o = OPEN(ramp(t, c.at, 0.2)); see(s.bb[n], t >= c.at); s.bb[n].style.transform = `rotate(${(c.r * lerp(4, 1, o) + Math.sin((t - c.at) * 3 + n) * 0.5).toFixed(2)}deg) scale(${(lerp(0.15, 1, o) + dent(t, c.at + 0.12, 0.08)).toFixed(4)})`; }); }
+    s.L.forEach((d) => d.draw(t)); await Promise.all(waits); },
+};
+
+// ---------- Scene: finale. "And if I get stuck?", Pearl's class, the crosswalk with the three real steps, the three payoffs, and the crowd that becomes the icon. ----------
+// spec: {type: "finale", t: {panel, pearl, run, oh, date, budget, crowd}, panel: {imgs, row, click}, clips: {name: {dir, n, from}}, at: {chalk: [...], step: [...], burst, icon, name, tag}, chalk: [[text, size, top]], steps: [[word, quad]], bud, food: [[img, x, y, w, rot, blur, delay]], phone, lines}
+scenes.finale = {
+  build(s, root) { const F = 'left:0;top:0;width:1920px;height:1080px', full = (css = '') => el('div', `${F};transform-origin:0 0;overflow:hidden;${css}`, root), low = (on, a = 0.88, b = 32) => el('div', `inset:0;background:linear-gradient(to top,rgba(4,4,5,${a}),rgba(4,4,5,0) ${b}%)`, on); root.style.background = '#000'; root.style.overflow = 'hidden'; s.sh = {};
+    const film = (k, css = '') => { const d = full(); d.im = el('img', `${F};${css}`, d); s.sh[k] = d; return d; };
+    film('stuck'); low(s.sh.stuck); s.pn = panelClick(root, s.panel.imgs, s.panel.row);
+    const a = film('pearl'); const fx = el('div', 'left:0;top:0;width:0;height:0', a); fx.innerHTML = '<svg width="0" height="0" style="position:absolute"><filter id="ck" x="-5%" y="-5%" width="110%" height="110%"><feTurbulence type="fractalNoise" baseFrequency=".55" numOctaves="3" seed="4" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="5" result="d"/><feColorMatrix in="n" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -3.4 2.5" result="m"/><feComposite in="d" in2="m" operator="in"/></filter></svg>'; const bd = el('div', 'left:560px;top:146px;width:700px;height:400px;color:#f4f1e8;transform:rotate(-1deg);mix-blend-mode:screen', a); s.ck = s.chalk.map(([t, z, y]) => { const w = el('div', `left:0;top:${y}px;white-space:nowrap`, bd), e = el('div', `position:static;font-size:${z}px;font-weight:${z > 90 ? 600 : 500};letter-spacing:${z > 90 ? -0.05 : -0.02}em;line-height:1.1;filter:url(#ck)`, w); e.textContent = t; return w; }); low(a, 0.9);
+    const r = film('run', 'height:1022px;filter:brightness(.88)'); s.st = s.steps.map(([w], i) => { const h = el('div', 'left:0;top:0;width:400px;height:860px;transform-origin:0 0;mix-blend-mode:multiply;background:linear-gradient(#e8dfd0,#efe9dd);color:#171513;text-align:center;font-weight:700;overflow:hidden', r); h.in = el('div', 'inset:0;transform-origin:50% 60%', h); h.in.innerHTML = `<div style="position:absolute;left:0;right:0;top:70px;font-size:430px;line-height:.9;letter-spacing:-.06em">${i + 1}</div><div style="position:absolute;left:0;right:0;bottom:60px;font-size:142px;letter-spacing:-.05em;line-height:1;transform:scaleY(1.5);transform-origin:50% 100%">${w}</div>`; h.style.transform = quadFit(400, 860, s.steps[i][1]); return h; }); s.man = el('img', `${F};height:1022px;filter:brightness(.88)`, r); el('div', 'inset:0;background:linear-gradient(to top,#0a0908 5.5%,rgba(10,9,8,.7) 9%,rgba(10,9,8,0) 17%)', r);
+    const o = film('oh'); s.fl = [[1380, 300, 1.5, -20], [1000, 210, 1.1, 30], [1760, 260, 1.3, 14], [620, 560, 2.6, -34], [1500, 860, 2.2, 22], [960, 640, 3.6, 8], [300, 260, 1.6, 40]].map(([x, y, z, rot]) => { const e = el('img', 'left:-180px;top:-150px;width:360px;transform-origin:50% 42%;-webkit-mask:radial-gradient(closest-side at 50% 37%,#000 92%,transparent)', o, s.bud); e.k = [x, y, z, rot]; return e; }); low(o); film('date'); low(s.sh.date);
+    const b = film('budget', 'filter:brightness(.8)'); s.ph = phoneCard(b, 1500, 470, 360, s.phone, '#8a4a22'); s.fd = s.food.map(([u, , , w, , bl]) => el('img', `left:0;top:0;width:${w}px;filter:${bl ? `blur(${bl}px) ` : ''}drop-shadow(0 26px 30px rgba(0,0,0,.5))`, b, u)); low(b);
+    const c = full('background:#f6f3ee'); s.sh.crowd = c; s.win = el('div', 'overflow:hidden;background:#000', c); s.win.im = el('img', 'top:0', s.win); s.nm = el('div', 'left:0;right:0;top:677px;text-align:center;font-size:150px;font-weight:600;letter-spacing:-.05em;line-height:1;color:#0d0d0d', c); s.nm.textContent = 'App Shells'; s.tg = el('div', 'left:0;right:0;top:855px;text-align:center;font-size:68px;font-weight:500;letter-spacing:-.025em;line-height:1;color:#0d0d0d', c); s.tg.innerHTML = '<span>Build</span> <span>with</span> <span>taste</span>'; s.tw = [...s.tg.querySelectorAll('span')]; s.L = s.lines.map((l) => voiceLine({ z: 99, y: 972, color: '#fff', ...l }, root)); },
+  async seek(s, t0) { const t = t0 - s.start, T = s.t, waits = [], order = ['stuck', 'panel', 'pearl', 'run', 'oh', 'date', 'budget', 'crowd'], st = order.map((k) => T[k] ?? 0); let n = 0; while (n < 7 && t >= st[n + 1]) n++; const now = order[n], a0 = st[n], a1 = st[n + 1] ?? 1e9, a = t - a0, see = (e, v) => (e.style.visibility = v ? 'visible' : 'hidden'), load = (e, u) => { if (e.u !== u) { e.u = u; e.src = u; waits.push(e.decode()); } }, fr = (c, x) => String(clamp(Math.floor(x * 24 + 1e-4) + 1, 1, c.n)).padStart(4, '0'), cam = (d, u) => { const q = pushZ(u, t, a0, a1); d.style.transform = pushT(u, q); d.style.filter = q.fast > 0.04 ? `blur(${(q.fast * 7).toFixed(1)}px)` : 'none'; }, at = s.at;
+    order.forEach((k) => ((k === 'panel' ? s.pn : s.sh[k]).style.display = k === now ? 'block' : 'none')); const C = s.clips[now], d = s.sh[now];
+    if (now === 'panel') s.pn.draw(a, a1 - a0, s.panel.click);
+    else if (now === 'oh') { const b = a - at.burst, K = s.clips.kitchen; if (b < 0) load(d.im, `${K.dir}/f/${fr(K, K.from + a)}.jpg`); else { const f = b < 0.26 ? 17 + b * 24 : b < 0.42 ? lerp(23, 47, (b - 0.26) / 0.16) : 47 + (b - 0.42) * 24; load(d.im, `${C.dir}/f/${String(clamp(Math.floor(f), 17, C.n)).padStart(4, '0')}.jpg`); } s.fl.forEach((e, i) => { const [x, y, z, r] = e.k, q = ramp(b, 0.06 + i * 0.025, 0.5), k = OUTOF(q), go = INTO(ramp(b, 0.34 + i * 0.03, 0.34)); see(e, b >= 0.06 + i * 0.025 && go < 1); e.style.transform = `translate(${(lerp(1470, x, k) + (x - 1100) * go * 1.6).toFixed(1)}px,${(lerp(640, y, k) + (y - 420) * go * 1.6).toFixed(1)}px) rotate(${(r * (k * 2 + go)).toFixed(1)}deg) scale(${(lerp(0.08, z * 0.62, k) * (1 + go * 1.6)).toFixed(4)})`; e.style.filter = `blur(${(z > 2 ? 5 : 1) + go * 8}px)`; }); cam(d, { in: 1.06, creep: 0.025, out: 9, outDur: 0.2, at: [1150, 440], to: [1400, 560] }); if (b > 0 && b < 0.3) d.style.transform += ` translate(${(Math.sin(b * 90) * 9 * Math.exp(-9 * b)).toFixed(1)}px,${(Math.cos(b * 80) * 7 * Math.exp(-9 * b)).toFixed(1)}px)`; }
+    else if (now === 'crowd') { load(s.win.im, `${C.dir}/f/${fr(C, C.from + a)}.jpg`); const k = WHIP(ramp(t, at.icon, 0.62)), z = lerp(lerp(1.14, 1, OUTOF(ramp(a, 0, 0.4))) * (1 + 0.05 * a), 1, k), w = lerp(1920, 300, k), h = lerp(1080, 440, k), ih = lerp(1080, 470, k) * z, iw = (ih * 16) / 9; s.win.style.cssText = `position:absolute;overflow:hidden;background:#000;left:${lerp(0, 810, k).toFixed(1)}px;top:${lerp(0, 172, k).toFixed(1)}px;width:${w.toFixed(1)}px;height:${h.toFixed(1)}px;border-radius:${(96 * k).toFixed(1)}px;box-shadow:0 0 0 ${(30 * k).toFixed(1)}px #0d0d0d,0 ${60 * k}px ${120 * k}px rgba(60,40,20,${(0.28 * k).toFixed(2)});transform:scale(${(1 - dent(t, at.icon + 0.42, 0.06)).toFixed(4)})`; s.win.im.style.cssText = `position:absolute;height:${ih.toFixed(1)}px;width:${iw.toFixed(1)}px;left:${(w / 2 - iw * lerp(0.5, 0.505, k)).toFixed(1)}px;top:${((h - ih) * 0.62).toFixed(1)}px`; see(s.nm, t >= at.name); const g = HIT(ramp(t, at.name, 0.09)); s.nm.style.transform = `scale(${(lerp(1.35, 1, g) - dent(t, at.name + 0.09, 0.03)).toFixed(4)})`; s.nm.style.opacity = g.toFixed(2); s.tw.forEach((e, i) => (e.style.opacity = t >= at.tag[i] ? 1 : 0)); }
+    else { load(d.im, `${C.dir}/f/${fr(C, C.from + a)}.jpg`);
+      if (now === 'stuck') cam(d, { from: 1.9, in: 2, creep: 0.07, out: 5, outDur: 0.2, at: [1300, 700], to: [1190, 640] });
+      if (now === 'pearl') { s.ck.forEach((e, i) => { const [b, len] = at.chalk[i]; e.style.clipPath = `inset(-20px ${(100 - 100 * ramp(t, b, len)).toFixed(2)}% -20px -20px)`; see(e, t >= b); }); cam(d, { in: 1.05, creep: 0.022, out: 7, outDur: 0.2, at: [900, 330], to: [900, 420] }); }
+      if (now === 'run') { load(s.man, `${C.dir}/cut/${fr(C, C.from + a)}.png`); s.st.forEach((h, i) => { const k = t - at.step[i]; see(h.in, k >= 0); h.in.style.transform = `scale(${(lerp(1.5, 1, HIT(ramp(k, 0, 0.09))) - dent(k, 0.09, 0.05)).toFixed(4)})`; }); cam(d, { in: 1.05, creep: 0.015, at: [960, 900] }); const j = at.step.reduce((x, b) => x + dent(t, b + 0.08, 1), 0); d.style.transform += ` translate(0,${(j * 8).toFixed(1)}px)`; }
+      if (now === 'date') cam(d, { in: 1.07, creep: 0.035, out: 8, outDur: 0.2, at: [760, 420], to: [890, 560] });
+      if (now === 'budget') { const p = OPEN(ramp(a, 0.1, 0.3)); see(s.ph, a >= 0.1); s.ph.style.transform = `translateY(${((1 - p) * 700).toFixed(1)}px) rotate(${(7 + (1 - p) * 30).toFixed(2)}deg)`; s.food.forEach(([, x, y, , r, , dl], i) => { const k = OUTOF(ramp(a, 0.24 + dl, 0.5)), m = 1 + 0.12 * Math.max(0, a - 0.24 - dl); see(s.fd[i], a >= 0.24 + dl); s.fd[i].style.transform = `translate(${(1500 + (x - 1500) * k * m).toFixed(1)}px,${(470 + (y - 470) * k * m).toFixed(1)}px) translate(-50%,-50%) rotate(${(r * (1 + a * 0.6)).toFixed(1)}deg) scale(${(lerp(0.1, 1, k) * m).toFixed(4)})`; }); cam(d, { in: 1.05, creep: 0.03, out: 8, outDur: 0.2, at: [1000, 420], to: [960, 420] }); } }
+    s.L.forEach((l) => l.draw(t)); await Promise.all(waits); },
+};
+
+window.setup = async (s, size = {}) => {
+  spec = s; stage = document.getElementById('stage');
+  for (const sc of spec.scenes) {
+    const root = document.createElement('div'); root.style.cssText = 'position:absolute;inset:0;display:none';
+    stage.append(root); sc.root = root; scenes[sc.type].build(sc, root);
+  }
+  // Hidden scenes don't load their fonts by themselves, and words measured in the stand-in font get uneven gaps.
+  await Promise.all([...[400, 500, 600, 700].map((w) => document.fonts.load(`${w} 68px 'Inter Tight'`)), document.fonts.load('400 62px NY'), document.fonts.load('italic 400 62px NY')]);
+  await document.fonts.ready;
+  // Wait for every picture so no frame draws half-loaded.
+  const urls = [...JSON.stringify(spec).matchAll(/"(file:[^"]+\.(?:png|jpe?g))"/g)].map((m) => m[1]);
+  await Promise.all(urls.map((u) => new Promise((r) => { const i = new Image(); i.onload = i.onerror = r; i.src = u; })));
+  await Promise.all([...document.images].filter((i) => i.src).map((i) => i.decode().catch(() => console.warn('missing', i.src))));
+  await Promise.all([...document.querySelectorAll('video')].map((v) => v.readyState >= 2 ? 0 : new Promise((r) => { v.onloadeddata = v.onerror = r; setTimeout(r, 10000); })));
+  return true;
+};
+
+window.seek = async (t) => {
+  for (const sc of spec.scenes) {
+    const on = t >= sc.start && t < sc.end;
+    sc.root.style.display = on ? 'block' : 'none';
+    if (on) await scenes[sc.type].seek(sc, t);
+  }
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  return true;
+};
+</script>
+</body>
+</html>

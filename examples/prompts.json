@@ -1,0 +1,131 @@
+{
+ "model": "kling/v4/text-to-video",
+ "duration": "5",
+ "resolution": "1080p",
+ "clips": [
+  {
+   "name": "crowd-v1",
+   "prompt": "Photorealistic live-action film, shot on 35mm, anamorphic lens, fine film grain, natural late-afternoon sun. Looks like a real fashion commercial, not CGI, not a 3D render.\n\nSUBJECT: A striking young Black woman in her twenties with a short bleached-blonde buzz cut, big silver hoop earrings, a cropped cream shearling jacket and wide faded blue jeans. She stands still in the middle of a huge city crosswalk, the only person dressed differently. Around her, hundreds of commuters of every age and background cross the street, and every one of them wears the exact same plain violet-purple business suit, same cut, same colour.\n\nLOCATION: A wide downtown intersection with white zebra stripes, stone and glass towers, low golden sun straight down the avenue, long shadows, light haze, warm pavement.\n\nACTION, one continuous take: 0-1.5 s, chest height, purple suits brush past close to the lens on both sides as she slowly turns her head, looking around, unimpressed, mouth closed. 1.5-4 s, the camera rises fast and smoothly on a crane, up and back, showing more and more identical purple suits. 4-5 s, high wide view from above: the whole crossing is filled edge to edge with purple suits walking, and she is one small cream dot in the centre.\n\nCAMERA: physical crane move, real weight, smooth start and stop, natural motion blur.\n\nCOLOUR: 60 percent warm grey street and golden light, 30 percent violet suits, 10 percent cream.\n\nReal faces with real skin texture, natural walking with real weight, everyone walks at normal speed, nobody looks at the camera, nobody talks. No text, no signs, no logos, no slow motion, no cuts."
+  },
+  {
+   "name": "walk-v1",
+   "duration": 4,
+   "refs": [
+    "crowd-v1/f/0027.jpg",
+    "crowd-v1/f/0115.jpg"
+   ],
+   "prompt": "Photorealistic live-action film, shot on 35mm, anamorphic lens, fine film grain, natural late-afternoon sun, long shadows, light haze. Looks like a real fashion commercial, not CGI, not a 3D render.\n\nSUBJECT: the woman in @Image1, same face, same bleached buzz cut, same silver hoops, same cream shearling jacket and wide blue jeans.\n\nLOCATION: the same downtown avenue and white zebra crossing as @Image2, same stone towers, same low golden sun at the end of the street. Only a few ordinary passers-by in neutral grey and beige clothes, far away and out of focus. No purple suits, nobody in purple.\n\nACTION: she strides fast and sure straight down the middle of the crossing toward the camera, jacket swinging, chin up, eyes fixed on something just past the lens, a small knowing half-smile with her mouth closed. She goes from full figure to waist-up in the centre of the frame.\n\nCAMERA: low, at hip height, gliding backwards in front of her, steady, a little slower than she walks, so she grows in the frame. Space above her head for the sky and towers.\n\nCOLOUR: 60 percent warm grey street and golden light, 30 percent soft shadow, 10 percent the bright clothes.\n\nReal skin texture, real weight, natural motion blur, normal speed. Mouth closed, nobody talks, nobody looks into the lens. No text, no signs, no logos, no slow motion, no cuts, one continuous take."
+  },
+  {
+   "name": "run-v1",
+   "duration": 4,
+   "refs": [
+    "crowd-v1/f/0115.jpg"
+   ],
+   "prompt": "Photorealistic live-action film, shot on 35mm, anamorphic lens, fine film grain, natural late-afternoon sun, long shadows, light haze. Looks like a real fashion commercial, not CGI, not a 3D render.\n\nSUBJECT: a good-looking young Latino man in his twenties with a mop of dark curls, a thin moustache, a bright tomato-red vintage leather racing jacket, loose cream trousers and white trainers.\n\nLOCATION: the same downtown avenue and white zebra crossing as @Image1, same stone towers, same low golden sun at the end of the street. Only a few ordinary passers-by in neutral grey and beige clothes, far away and out of focus. No purple suits, nobody in purple.\n\nACTION: he sprints across the avenue from the left, weaving between two yellow taxis that brake hard and dip on their springs, one hand pushing off a bonnet, curls bouncing, then he runs on toward the camera and fills the right half of the frame. Full speed the whole time.\n\nCAMERA: handheld, chest height, whip-panning with him from left to right, then backing away as he comes closer. Energetic, real operator shake.\n\nCOLOUR: 60 percent warm grey street and golden light, 30 percent soft shadow, 10 percent the bright clothes.\n\nReal skin texture, real weight, natural motion blur, normal speed. Mouth closed, nobody talks, nobody looks into the lens. No text, no signs, no logos, no slow motion, no cuts, one continuous take."
+  },
+  {
+   "name": "taxi-v1",
+   "duration": 4,
+   "refs": [
+    "crowd-v1/f/0115.jpg"
+   ],
+   "prompt": "Photorealistic live-action film, shot on 35mm, anamorphic lens, fine film grain, natural late-afternoon sun, long shadows, light haze. Looks like a real fashion commercial, not CGI, not a 3D render.\n\nSUBJECT: a cool young Korean woman in her twenties with a sharp black bob, small oval sunglasses, a lime-green knit top, a long silver skirt over black boots.\n\nLOCATION: the same downtown avenue and white zebra crossing as @Image1, same stone towers, same low golden sun at the end of the street. Only a few ordinary passers-by in neutral grey and beige clothes, far away and out of focus. No purple suits, nobody in purple.\n\nACTION: a yellow taxi stands still across the crossing, side-on to the camera. She runs up behind it, plants one hand, and slides on her hip across the bonnet from the far side to the near side, silver skirt flaring, lands on both boots with a solid bent-knee landing, straightens up and pushes her sunglasses up her nose with one finger.\n\nCAMERA: low, near the ground in front of the taxi, locked off, then a quick push-in toward her as she straightens up.\n\nCOLOUR: 60 percent warm grey street and golden light, 30 percent soft shadow, 10 percent the bright clothes.\n\nReal skin texture, real weight, natural motion blur, normal speed. Mouth closed, nobody talks, nobody looks into the lens. No text, no signs, no logos, no slow motion, no cuts, one continuous take."
+  },
+  {
+   "name": "empty-v1",
+   "duration": 4,
+   "refs": [
+    "crowd-v1/f/0115.jpg",
+    "crowd-v1/f/0027.jpg"
+   ],
+   "prompt": "Photorealistic live-action film, shot on 35mm, anamorphic lens, fine film grain, cold overcast light just after sunset, flat and blue-grey, light haze. Looks like a real fashion commercial, not CGI, not a 3D render.\n\nSUBJECT: the huge crossing from @Image1 from the same high angle, now completely deserted: no crowd, no cars, no people at all except one. The woman in @Image2, in her cream shearling jacket and wide blue jeans, stands alone and tiny in the exact centre.\n\nACTION: she looks left, then right, then lets her shoulders drop. One empty violet-purple suit jacket blows past her along the ground, tumbling in the wind, with a few dry leaves and a sheet of blank paper.\n\nCAMERA: high and wide, same view as @Image1, sinking very slowly toward her.\n\nCOLOUR: 70 percent cold grey-blue street, 25 percent dark stone, 5 percent purple and cream.\n\nReal weight, real wind. Nobody else in the frame. No text, no signs, no logos, no slow motion, no cuts, one continuous take."
+  },
+  {
+   "name": "kitchen-v1",
+   "duration": 4,
+   "image": "../stills-k4/A-kitchen-v2.png",
+   "prompt": "Real 35mm live-action film, one continuous take, natural speed.\n\nACTION: she types quickly on the old laptop, both hands really pressing keys, eyes moving along the screen. Halfway she hits one last key firmly with her right middle finger, then leans back a little against the chair and watches the screen, breathing, one blink, pleased with herself. Pale light from the screen shifts softly on her face. Her lips stay closed and still the whole time. She does not talk, does not mouth words, does not open her mouth.\n\nCAMERA: handheld by a calm operator, tiny natural sway, drifting slowly to the left and slightly in, so the cereal bowl and mug slide past in the foreground.\n\nKEEP: the same face, the same unretouched skin with pores and shine, same T-shirt, same kitchen, same dim orange window light, same film grain. The objects on the table stay where they are. The hanging plant and the blind move very slightly. No one else, no text, no slow motion, no cuts."
+  },
+  {
+   "name": "laundromat-v1",
+   "duration": 4,
+   "image": "../stills-k4/B-laundromat-v2.png",
+   "prompt": "Real 35mm live-action film, one continuous take, natural speed.\n\nACTION: he types fast on his phone with both thumbs right from the first frame, eyes on the screen, foot in the slide bouncing. After about a second and a half he taps once, firmly, with his right thumb, lowers the phone to his lap, sinks back into the creaky plastic chair and nods to himself, very pleased, one eyebrow up. Cool light from the phone screen on his fingers and chin. His lips stay closed and still the whole time. He does not talk, does not mouth words, does not open his mouth.\n\nCAMERA: handheld by a calm operator, tiny natural sway, drifting slowly to the right and slightly in, so the washing machine on the right edge slides past in the foreground.\n\nKEEP: the same face, the same unretouched skin, same curls and moustache, same worn red jacket, same room, same dim orange light from the door and weak green tube, same film grain. One old machine at the back left trembles slightly as it spins. A car shadow passes once behind the dirty window. Everything else stays where it is. No one else, no text, no slow motion, no cuts."
+  },
+  {
+   "name": "salon-v1",
+   "duration": 4,
+   "image": "../stills-k4/C-salon-v2.png",
+   "prompt": "Real 35mm live-action film, one continuous take, natural speed.\n\nACTION: she holds the worried side-eye for half a second, as if she just overheard the price. Then her eyes drop to the phone and she types fast with both thumbs, foils trembling. At about two and a half seconds she taps once, firmly, and slowly slides lower in the chair until the cape bunches up around her chin, still holding the phone, eyes wide, staring straight ahead past the camera. The foils crumple against the backrest. Her lips stay pressed together and still the whole time. She does not talk, does not mouth words, does not open her mouth.\n\nCAMERA: handheld by a calm operator, tiny natural sway, drifting slowly to the left, so she ends up right of centre with the dark end of the salon filling the left of the frame.\n\nKEEP: the same face, the same unretouched skin, same foils, same stained cape, same room, same dim orange light through the blinds, same film grain. The posters, trolley, dryer and magazines stay exactly as they are. The blind sways very slightly. No one else, no text, no slow motion, no cuts."
+  },
+  {
+   "name": "corner-v1",
+   "duration": 4,
+   "image": "../stills-k4/D-crowd-close-v1.png",
+   "end": "../stills-k4/D-crowd-wide-v3.png",
+   "prompt": "Real 35mm live-action film, one continuous crane shot, natural speed, real weight.\n\nACTION: rush hour. The two men in purple suits at the edges of the frame walk on out of the picture straight away and more commuters in the same purple suit brush past close to the lens. The woman in the cream jacket stands still in the middle of it, eyes following them to one side and back, unimpressed, blinking once. Everyone else keeps walking the whole time, in different directions, at a normal walking pace, flowing around her. Her lips stay closed and still. Nobody talks.\n\nCAMERA: holds close on her for about one second, then one smooth crane move up and back, lifting quickly over the heads of the crowd and settling gently into the high wide view of the whole corner, with the packed crowd of purple suits and her small in the centre. Starts and stops softly. No cuts, no morphing, no zoom.\n\nKEEP: the same corner, the same deli awning, shutters, scaffolding, taxi, van and bus, the same dusk light and film grain. Real faces, real skin, natural motion blur. Steam drifts, the awning moves a little in the wind. No text, no slow motion."
+  },
+  {
+   "name": "empty-v2",
+   "duration": 4,
+   "image": "../stills-k4/E-empty-v1.png",
+   "prompt": "Real 35mm live-action film, one continuous take, natural speed, very quiet and still.\n\nACTION: the woman stands alone in the empty crossing. She slowly turns her head to look down the empty street on the right, holds it, then lets out a breath and her shoulders drop. Her lips stay closed. She does not talk and does not walk. A gust of wind drags one crumpled purple jacket a little way along the ground and rolls a paper cup and a few dry leaves past her. A few of the glass stars on the ground flicker weakly and go dark one after another; the stars themselves stay exactly where they lie. The street lamp buzzes and flickers once. The torn awning moves in the wind.\n\nCAMERA: locked high wide view, sinking very slowly and slightly toward her, almost unnoticeable. No cuts, no zoom.\n\nKEEP: the same corner, buildings, parked green hatchback and white van, the same cold blue dusk light and film grain. Nobody else appears, no traffic, no new objects. No text, no slow motion."
+  },
+  {
+   "name": "happy-v1",
+   "duration": 3,
+   "image": "../stills-k4/C-salon-happy-v1.png",
+   "prompt": "Real 35mm live-action film, one continuous take, natural speed.\n\nACTION: she sits in the salon chair with her brand new copper bob, delighted, smiling with her whole face. Her eyes travel slowly across the wall, from her upper left to her upper right, taking it all in, her smile growing. She gives her new hair one small happy shake so the bob swings and settles, and her shoulders lift with a silent little laugh through her nose. Her mouth keeps the same smile and does not form words. She does not talk. Her hands stay in her lap with the phone.\n\nCAMERA: locked off on a tripod, completely still. No pan, no zoom, no cuts.\n\nKEEP: the same face, same hair colour and cut, same unretouched skin, same stained cape, same plain empty wall with nothing on it, same mirror, trolley, dryer, magazines and iced coffee, same warm orange light and film grain. No one else, nothing new appears, no posters, no text, no slow motion."
+  },
+  {
+   "name": "jealous-v1",
+   "duration": 3,
+   "image": "../stills-k4/I-jealous-v1.png",
+   "prompt": "Real 35mm live-action film, one continuous take, natural speed.\n\nACTION: the man slowly leans even closer to the old woman's phone, his eyes locked on its screen, eyebrows climbing, jaw tightening with envy; he swallows once and gives a small disbelieving shake of his head. The old woman holds her phone completely still, upright, in the same place the whole time. After about a second only her eyes slide sideways to him behind her tinted glasses, then back to her phone, with a tiny smug smile. The cold blue light on her face flickers gently. Both keep their lips closed and still the whole time. Nobody talks, nobody mouths words, nobody opens their mouth.\n\nCAMERA: locked off on a tripod, completely still. No pan, no zoom, no cuts.\n\nKEEP: the same two faces, same unretouched skin and wrinkles, same hair rollers, same curls and moustache, same housecoat, same worn red jacket, same room, same dim orange light from the door and green tube, same film grain. The back of her phone stays plain and dark. No one else, nothing new appears, no text, no slow motion."
+  },
+  {
+   "name": "mirror-v1",
+   "duration": 3,
+   "image": "../stills-k4/L-mirror-v1.png",
+   "prompt": "Real 35mm live-action film, one continuous take, natural speed.\n\nACTION: the woman sits still in the salon chair with her back to us and looks at herself in the big mirror, worried and unsure. In the reflection she bites the inside of her cheek and glances down at her phone, then back up. After about one and a half seconds something in the mirror above her catches her attention: her eyes go up and widen, her eyebrows lift, her chin rises a little, amazed and slightly nervous. The back of her real head moves in exactly the same way as her reflection. Her lips stay closed the whole time. She does not talk, does not mouth words, does not open her mouth.\n\nCAMERA: locked off on a tripod, completely still. No pan, no zoom, no cuts.\n\nKEEP: the same face, same copper bob, same unretouched skin, same black cape and phone, same mirror and wooden frame, all the round bulbs stay switched off and dark, the upper half of the mirror stays dark and empty, same counter, same warm low light from the left, same film grain. No one else, nothing new appears, no text, no slow motion."
+  },
+  {
+   "name": "gossip-v1",
+   "duration": 4,
+   "image": "../stills-k4/M-gossip-v1.png",
+   "prompt": "Real 35mm live-action film, one continuous take, natural speed, funny and full of life.\n\nACTION: the woman on the left leans in and keeps whispering secrets behind her raised hand, her mouth completely hidden by the hand, her eyes darting, red nails fluttering. The woman in the middle listens with a smug closed-lip smile, slowly raises one eyebrow, then gives one small satisfied nod. The old woman on the right stares at her phone, pushes her glasses up with one finger, then slaps her hand flat over her mouth in delighted horror, shoulders jumping, and looks over at the other two. The middle woman's lips stay closed. Nobody's talking mouth is ever visible.\n\nCAMERA: locked off on a tripod, completely still. No pan, no zoom, no cuts.\n\nKEEP: the same three faces, same unretouched skin and wrinkles, same rollers, same chrome hood dryers in the same place, same black capes, leopard scarf, gold hoops, tinted glasses, floral housecoat, same warm light through the blinds and cold blue light from the phone, same film grain. No one else, nothing new appears, no text, no slow motion."
+  },
+  {
+   "name": "pearl-v1",
+   "duration": 4,
+   "image": "../stills-k4/R-pearl-v2.png",
+   "prompt": "Real 35mm live-action film, one continuous take, natural speed.\n\nACTION: the glamorous old teacher taps the empty chalkboard twice with her wooden pointer, firm and proud, keeps the tip of the pointer in the same area of the board, then turns her face to her students, lowers her chin and looks at them over her tinted glasses with a knowing closed-lip smile, her free hand staying on her hip, pearls swinging a little. The three students seen from behind sit up straighter; the one with curls nods. Nobody talks, nobody mouths words, the teacher's lips stay closed.\n\nCAMERA: locked off on a tripod, completely still. No pan, no zoom, no cuts.\n\nKEEP: the same faces, same rollers, pearls and floral housecoat, same chalkboard that stays completely empty with no writing, same machines, same green tube and orange sun, same film grain. No one else, nothing new appears, no text, no slow motion."
+  },
+  {
+   "name": "run-v2",
+   "duration": 3,
+   "image": "../stills-k4/N-run-v1.png",
+   "prompt": "Real 35mm live-action film, one continuous take, natural speed.\n\nACTION: the man in the red leather jacket sprints at full speed straight towards the camera over the three big white crosswalk stripes, arms pumping, curls bouncing, jacket flying, slides slapping the road, real weight in every step. He gets bigger and bigger and after about two and a half seconds runs past the camera very close on the right side. The dented taxi behind him rocks to a stop after braking hard, its driver throws a hand up. Steam rises. His lips stay closed, he does not talk.\n\nCAMERA: locked off very low on the road, completely still. No pan, no zoom, no cuts.\n\nKEEP: the same face, same clothes and slides, the same three white stripes staying empty, clean and in exactly the same place, same cars, same street, same golden light and film grain. No one else, no text, no slow motion."
+  },
+  {
+   "name": "oh-v1",
+   "duration": 3,
+   "image": "../stills-k4/A-kitchen-v2.png",
+   "end": "../stills-k4/O-oh-v1.png",
+   "prompt": "Real 35mm live-action film, one continuous take, natural speed.\n\nACTION: she types quickly on her laptop and presses one last key at about one and a half seconds. Right then wild cornflowers, poppies and tall grass burst out of the laptop screen towards her, growing incredibly fast with a real physical push, stems unfolding, petals and crumbs of soil flying through the air. She jerks back, lifts both hands off the keys, eyes wide, stunned, then delighted. Her lips stay closed or smiling, she does not talk.\n\nCAMERA: locked off on a tripod, completely still. No pan, no zoom, no cuts.\n\nKEEP: the same face, same unretouched skin, same kitchen, table, bowl, mug, jacket, blinds and warm light, same film grain. No one else, no text, no slow motion."
+  },
+  {
+   "name": "date-v1",
+   "duration": 3,
+   "image": "../stills-k4/P-date-v2.png",
+   "prompt": "Real 35mm live-action film, one continuous take, natural speed.\n\nACTION: the man, still out of breath, chest heaving, pushes the bouquet a little closer to her and gives a small hopeful nod. The old woman looks at the flowers, then slowly up at his face over her tinted glasses, raises one eyebrow, and then takes hold of the bouquet with her free hand with a tiny pleased smile. A few petals fall. People walk by far behind them. Both keep their lips closed the whole time, nobody talks.\n\nCAMERA: locked off on a tripod, completely still. No pan, no zoom, no cuts.\n\nKEEP: the same two faces, same unretouched skin and wrinkles, same silver curls, pearls, leopard coat, red jacket, same wall, laundromat door and golden light, same film grain. No new people, no purple, no text, no slow motion."
+  },
+  {
+   "name": "crowd-own-v1",
+   "duration": 4,
+   "image": "../stills-k4/Q-crowd-own-v3-clean.png",
+   "prompt": "Real 35mm live-action film, one continuous take, natural speed.\n\nACTION: the busy street corner is alive: everybody walks with real weight in their own direction and their own way, the skater rolls through, the cyclist pedals past, the child in the dinosaur costume skips, the old man in the pink tracksuit swings his arms, the woman in the orange fur struts. In the middle the three friends in the red leather jacket, the cream shearling jacket and the green coat stand still together, then look up towards the camera and smile with closed lips. In front the old woman in leopard and pearls smells her flowers and looks up too. Nobody talks.\n\nCAMERA: locked off on a tripod, completely still. No pan, no zoom, no cuts.\n\nKEEP: the same people, faces, clothes and colours, everyone different, nobody in purple, same street, cars, light and film grain. Nobody appears or disappears, no text, no slow motion."
+  }
+ ]
+}

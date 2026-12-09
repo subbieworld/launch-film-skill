@@ -1,0 +1,12 @@
+{
+  "prompt": "A new photo in the same laundromat as the reference, same evening, same film look, same man (same face, curls, moustache, worn red leather jacket, grey sweatpants). Medium shot at eye level. He sits on the right on a worn plastic chair, leaning far over towards his neighbour, staring sideways at her phone, eyebrows up, lips closed and pushed to one side, openly jealous; his own phone hangs forgotten in his lap. On the left next to him sits a tiny stylish grandmother in her late seventies with silver hair in rollers, big tinted glasses, a faded floral housecoat over a tracksuit, deep natural wrinkles, calm and smug with lips closed. She holds one phone upright in front of her chest in both hands, seen from behind (only the plain dark back of the phone faces the camera), and cold blue light from its screen lights her face, glasses and hands. Plenty of empty dark space above her phone and above both heads. Washing machines, green tube light and low orange sun from the door behind them, out of focus. Real skin texture with pores, no retouching, 35mm film, fine grain, shallow depth of field, darker moody exposure. No text, no logos.",
+  "model": "google/gemini-3-pro-image",
+  "aspect": "16:9",
+  "size": "2K",
+  "refs": [
+    "../stills/B-laundromat-v2.png"
+  ],
+  "cost_usd": 0.140996,
+  "made": "2026-12-08 15:55",
+  "seconds": 30.2
+}

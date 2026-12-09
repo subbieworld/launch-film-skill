@@ -1,0 +1,246 @@
+{
+ "cast": {
+  "A": {
+   "name": "Kayla",
+   "voice": "aTxZrSrp47xsP6Ot4Kgd",
+   "stability": 0.35,
+   "style": 0.4,
+   "tempo": 1.04
+  },
+  "B": {
+   "name": "Young Jamal",
+   "voice": "6OzrBCQf8cjERkYgzSg8",
+   "stability": 0.35,
+   "style": 0.4,
+   "tempo": 1.04
+  },
+  "C": {
+   "name": "Mel (clone)",
+   "voice": "<your-own-voice-id>",
+   "stability": 0.35,
+   "style": 0.4,
+   "tempo": 1.04
+  },
+  "N": {
+   "name": "Dakota",
+   "voice": "P7x743VjyZEOihNNygQ9",
+   "stability": 0.5,
+   "style": 0.2,
+   "tempo": 1.1
+  }
+ },
+ "lines": [
+  {
+   "who": "A",
+   "text": "[excited] Chat. Let's build an app!",
+   "gap": -0.2
+  },
+  {
+   "who": "B",
+   "text": "[interrupting] No, a dating app!",
+   "gap": -0.15
+  },
+  {
+   "who": "C",
+   "text": "No, a budget app!",
+   "gap": 0.0,
+   "stability": 0.6
+  },
+  {
+   "who": "SFX",
+   "text": "DJ vinyl record rewind scratch, turntable spinning backwards fast",
+   "seconds": 1.2,
+   "gap": 0.1,
+   "volume_db": -12
+  },
+  {
+   "who": "A",
+   "text": "[flat, tired] Why does it always look so bad?",
+   "gap": 0.15
+  },
+  {
+   "who": "B",
+   "text": "[flat, tired] Why do I get no downloads?",
+   "gap": 0.5
+  },
+  {
+   "who": "N",
+   "text": "Because AI doesn't know your taste.",
+   "gap": 0.3
+  },
+  {
+   "who": "N",
+   "text": "App Shells plugs into your AI and gives it superpowers.",
+   "gap": 0.5
+  },
+  {
+   "who": "C",
+   "text": "[curious, a little sad] Where do I find inspiration?",
+   "gap": 0.2
+  },
+  {
+   "who": "N",
+   "text": "Right here. Apps, art and pictures, hand-picked.",
+   "tag": "INSPIRATION",
+   "gap": 0.5
+  },
+  {
+   "who": "A",
+   "text": "[frustrated] But I can't explain what I like.",
+   "gap": 0.2
+  },
+  {
+   "who": "N",
+   "text": "You don't have to. Save it.",
+   "tag": "TASTE MAKER",
+   "gap": 0.25
+  },
+  {
+   "who": "N",
+   "text": "Your saves become a style guide.",
+   "gap": 0.5
+  },
+  {
+   "who": "B",
+   "text": "[impressed] How did they make that app so good?",
+   "gap": 0.2
+  },
+  {
+   "who": "N",
+   "text": "Dissect it. [pause] Screen record any app. Every screen, taken apart.",
+   "tag": "DISSECTOR",
+   "gap": 0.5
+  },
+  {
+   "who": "C",
+   "text": "[unsure] Is my idea even good?",
+   "gap": 0.2
+  },
+  {
+   "who": "N",
+   "text": "Check it.",
+   "tag": "IDEA CHECKER",
+   "gap": 0.2
+  },
+  {
+   "who": "N",
+   "text": "Who made it! Who's winning! What users hate!",
+   "tag": "COMPETITOR ANALYSIS",
+   "gap": 0.5
+  },
+  {
+   "who": "B",
+   "text": "Okay, but who designs it?",
+   "gap": 0.2
+  },
+  {
+   "who": "N",
+   "text": "You do. Every screen designed from your taste profile.",
+   "tag": "APP LAUNCHER",
+   "gap": 0.5
+  },
+  {
+   "who": "C",
+   "text": "And if I get stuck?",
+   "gap": 0.2
+  },
+  {
+   "who": "N",
+   "text": "Learn with us. Webinars and livestreams on how to build your first premium iOS apps in 72 hours.",
+   "tag": "LEARN (COMING SOON)",
+   "gap": 0.5
+  },
+  {
+   "who": "N",
+   "text": "Connect your AI. Three steps.",
+   "gap": 0.2
+  },
+  {
+   "who": "SFX",
+   "text": "vinyl record turntable spinning back up to speed, then playing",
+   "seconds": 1.0,
+   "gap": 0.1,
+   "volume_db": -18
+  },
+  {
+   "who": "A",
+   "text": "[calm, hopeful] Chat. Let's build an app.",
+   "gap": 0.4
+  },
+  {
+   "who": "A",
+   "text": "[amazed, quiet] ...oh.",
+   "gap": 0.3
+  },
+  {
+   "who": "B",
+   "text": "[happy] Okay. Now the dating app.",
+   "gap": 0.0
+  },
+  {
+   "who": "C",
+   "text": "[excited] And the budget app!",
+   "gap": 0.6
+  },
+  {
+   "who": "N",
+   "text": "App Shells. Build with taste.",
+   "gap": 0.3
+  }
+ ],
+ "gap_scale": 0.6,
+ "music": {
+  "file": "music/Old_School_Break.mp3",
+  "gain_db": -9,
+  "end": 72.0,
+  "bpm": 72,
+  "first_beat": 0.813,
+  "notes": "Hook on the music, rewind it on the scratch, silence on the two Why lines, restart on the downbeat at 'Because AI'. The song's own drop-out (34.5 s) lands between 'who designs it?' and 'You do.' Cut before the spin-up; the full section (54.15 s, a downbeat) comes back on the payoff.",
+  "pieces": [
+   {
+    "at": 0.0,
+    "from": 0.0,
+    "until_line": 4,
+    "to": 30,
+    "fade_out": 0.05
+   },
+   {
+    "at_line": 4,
+    "from": 3.6,
+    "to": 5.19,
+    "reverse": true,
+    "speed": 2.0,
+    "fade_out": 0.35
+   },
+   {
+    "at_line": 7,
+    "at_offset": -0.12,
+    "from": 0.813,
+    "to": 34.45,
+    "until_line_end": 19,
+    "until_offset": 0.15,
+    "fade_out": 0.08
+   },
+   {
+    "at_line": 20,
+    "at_offset": -0.1,
+    "from": 35.6,
+    "until_line": 24,
+    "until_offset": -0.05,
+    "fade_in": 0.02,
+    "fade_out": 0.08
+   },
+   {
+    "at_line": 25,
+    "at_offset": -0.07,
+    "from": 54.15,
+    "to": 70.0,
+    "fade_in": 0.02
+   }
+  ],
+  "duck": false,
+  "voice_db": 3,
+  "end_after_line": 29,
+  "end_pad": 2.4
+ }
+}
